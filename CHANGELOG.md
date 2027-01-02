@@ -2,6 +2,17 @@
 
 Was InkQuest gegenüber CrossInk ändert, die neueste Version zuerst. Dieselbe Liste steht auf dem Reader unter **Einstellungen → System → InkQuest-Log**.
 
+## 2.1.0.28 (02.01.2027)
+
+- Zeitung: Rubriken Deutschland, Welt, Sport und Finanzen aus offenen Quellen; eine unveränderte alte Quellenliste wird ersetzt
+- Zeitung: ein Schloss zeigt, was nur als Anriss lesbar ist; jede neue Seite wird beim Laden einmal geprüft
+- Zeitung: Rubrik Wissen mit dem Artikel des Tages der Wikipedia
+- Morgenausgabe: unten rechts auf Alles laden tippen, danach ist alles ohne WLAN lesbar
+- Eintracht-News bleiben auf der Karte und sind auch ohne WLAN lesbar
+- Standby: Infozeile unter dem Cover mit nächstem Spiel, Wetter und Lesefortschritt, abschaltbar
+- Lesejahr: Rückblick mit Monaten und beendeten Büchern, über das Uhrsymbol in der Lesestatistik
+- Merkliste: Suche in Titel und Text
+
 ## 2.1.0.27 (02.01.2027)
 
 - Merkliste: Lesezeichen im Artikel antippen, später ohne WLAN lesen (Zeitung, Eintracht, Wikipedia)

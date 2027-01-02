@@ -1,0 +1,2801 @@
+From 148b1259bcf60bae948f35101415a43006b265ad Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 2 Jan 2027 16:21:51 +0100
+Subject: [PATCH] Zeitung mit offenen Quellen, Morgenausgabe, Infozeile,
+ Lesejahr, Suche
+
+---
+ lib/I18n/translations/english.yaml            |  29 ++
+ lib/I18n/translations/german.yaml             |  29 ++
+ src/CrossPointSettings.h                      |   2 +
+ src/InkQuestLog.h                             |  11 +-
+ src/SettingsList.cpp                          |   2 +
+ src/SettingsList.h                            |   3 +-
+ src/activities/boot_sleep/SleepActivity.cpp   |  66 ++++-
+ src/activities/boot_sleep/SleepActivity.h     |  11 +
+ src/activities/home/HomeActivity.cpp          |  25 +-
+ src/activities/reader/BookStatsActivity.cpp   |   8 +
+ src/activities/reader/BookStatsView.cpp       |  14 +-
+ src/activities/reader/BookStatsView.h         |   1 +
+ src/activities/reader/DailyReadingStats.cpp   |  18 ++
+ src/activities/reader/DailyReadingStats.h     |   4 +
+ src/activities/reader/YearReviewActivity.cpp  | 228 +++++++++++++++
+ src/activities/reader/YearReviewActivity.h    |  49 ++++
+ src/activities/util/FootballActivity.cpp      |   8 +-
+ src/activities/util/MorningActivity.cpp       | 208 ++++++++++++++
+ src/activities/util/MorningActivity.h         |  53 ++++
+ src/activities/util/NewspaperActivity.cpp     | 101 ++++++-
+ src/activities/util/NewspaperActivity.h       |   6 +-
+ src/activities/util/SavedArticlesActivity.cpp |  73 ++++-
+ src/activities/util/SavedArticlesActivity.h   |   5 +
+ src/activities/util/WikipediaActivity.cpp     | 203 +-------------
+ src/components/NextMatch.cpp                  |  30 ++
+ src/components/NextMatch.h                    |   7 +
+ src/network/ArticleReader.cpp                 |  17 +-
+ src/network/ArticleReader.h                   |   3 +-
+ src/network/FeedReader.cpp                    |   7 +-
+ src/network/FeedReader.h                      |   3 +-
+ src/network/NewsFeed.cpp                      |  53 +++-
+ src/network/NewsFeed.h                        |   8 +-
+ src/network/Newspaper.cpp                     | 183 ++++++++++--
+ src/network/Newspaper.h                       |  18 ++
+ src/network/WikipediaApi.cpp                  | 260 ++++++++++++++++++
+ src/network/WikipediaApi.h                    |  26 ++
+ src/util/TextSearch.cpp                       |  13 +
+ src/util/TextSearch.h                         |   8 +
+ 38 files changed, 1499 insertions(+), 294 deletions(-)
+ create mode 100644 src/activities/reader/YearReviewActivity.cpp
+ create mode 100644 src/activities/reader/YearReviewActivity.h
+ create mode 100644 src/activities/util/MorningActivity.cpp
+ create mode 100644 src/activities/util/MorningActivity.h
+ create mode 100644 src/components/NextMatch.cpp
+ create mode 100644 src/components/NextMatch.h
+ create mode 100644 src/network/WikipediaApi.cpp
+ create mode 100644 src/network/WikipediaApi.h
+ create mode 100644 src/util/TextSearch.cpp
+ create mode 100644 src/util/TextSearch.h
+
+diff --git a/lib/I18n/translations/english.yaml b/lib/I18n/translations/english.yaml
+index a7f408472..1d8aedaa8 100644
+--- a/lib/I18n/translations/english.yaml
++++ b/lib/I18n/translations/english.yaml
+@@ -552,6 +552,35 @@ STR_SAVED_ARTICLES_OFFLINE: "Readable without Wi-Fi"
+ STR_INKQUEST_VERSION: "InkQuest version"
+ STR_RESTART_DEVICE: "Restart"
+ STR_RESTART_CONFIRM: "Restart the reader?"
++STR_NEWS_KNOWLEDGE: "Knowledge"
++STR_NEWS_EXCERPT: "excerpt only"
++STR_NEWS_CLOSED: "Closed – only this excerpt is free. The round arrow tries again."
++STR_NEWS_WALL: "The site asks for advertising or a subscription – only this excerpt is free."
++STR_MORNING: "Morning edition"
++STR_MORNING_LOAD: "Load all"
++STR_MORNING_WEATHER: "Weather"
++STR_MORNING_MATCHES: "Eintracht: matches"
++STR_MORNING_CLUB: "Eintracht: news"
++STR_MORNING_ARTICLES: "Whole articles"
++STR_MORNING_COUNT: "%d of %d"
++STR_MORNING_RUNNING: "loading …"
++STR_MORNING_READY: "done"
++STR_MORNING_FAILED: "out of reach"
++STR_MORNING_HINT: "This takes a few minutes."
++STR_MORNING_DONE: "All there. Wi-Fi is off again."
++STR_MORNING_EXCERPTS: "%d articles are excerpts only."
++STR_SLEEP_INFO_LINE: "Info line below the cover"
++STR_YEAR: "Reading year"
++STR_YEAR_READ: "Read"
++STR_YEAR_DAYS: "Days"
++STR_YEAR_BOOKS: "Books"
++STR_YEAR_STREAK: "Best streak"
++STR_YEAR_BEST: "Strongest month:"
++STR_YEAR_SEARCHING: "Looking for finished books …"
++STR_YEAR_NO_BOOKS: "No book finished yet"
++STR_YEAR_NO_CLOCK: "The clock has to be set for this"
++STR_SAVED_ARTICLES_SEARCH: "Search saved articles"
++STR_SAVED_ARTICLES_NONE: "Nothing found"
+ STR_INKQUEST_LOG: "InkQuest log"
+ STR_WIKI_CLEAR: "Clear history"
+ STR_WIKI_RECENT: "History"
+diff --git a/lib/I18n/translations/german.yaml b/lib/I18n/translations/german.yaml
+index 5fb6f3a06..d6a1c3b47 100644
+--- a/lib/I18n/translations/german.yaml
++++ b/lib/I18n/translations/german.yaml
+@@ -450,6 +450,35 @@ STR_SAVED_ARTICLES_OFFLINE: "Auch ohne WLAN lesbar"
+ STR_INKQUEST_VERSION: "InkQuest-Version"
+ STR_RESTART_DEVICE: "Neu starten"
+ STR_RESTART_CONFIRM: "Reader neu starten?"
++STR_NEWS_KNOWLEDGE: "Wissen"
++STR_NEWS_EXCERPT: "nur Anriss"
++STR_NEWS_CLOSED: "Gesperrt – frei ist nur dieser Anriss. Der Kreispfeil versucht es noch einmal."
++STR_NEWS_WALL: "Die Seite verlangt Werbung oder ein Abo – frei ist nur dieser Anriss."
++STR_MORNING: "Morgenausgabe"
++STR_MORNING_LOAD: "Alles laden"
++STR_MORNING_WEATHER: "Wetter"
++STR_MORNING_MATCHES: "Eintracht: Spiele"
++STR_MORNING_CLUB: "Eintracht: News"
++STR_MORNING_ARTICLES: "Ganze Artikel"
++STR_MORNING_COUNT: "%d von %d"
++STR_MORNING_RUNNING: "lädt …"
++STR_MORNING_READY: "fertig"
++STR_MORNING_FAILED: "nicht erreichbar"
++STR_MORNING_HINT: "Das dauert ein paar Minuten."
++STR_MORNING_DONE: "Alles da. Das WLAN ist wieder aus."
++STR_MORNING_EXCERPTS: "%d Artikel gibt es nur als Anriss."
++STR_SLEEP_INFO_LINE: "Infozeile unter dem Cover"
++STR_YEAR: "Lesejahr"
++STR_YEAR_READ: "Gelesen"
++STR_YEAR_DAYS: "Lesetage"
++STR_YEAR_BOOKS: "Bücher"
++STR_YEAR_STREAK: "Beste Serie"
++STR_YEAR_BEST: "Stärkster Monat:"
++STR_YEAR_SEARCHING: "Suche beendete Bücher …"
++STR_YEAR_NO_BOOKS: "Noch kein Buch beendet"
++STR_YEAR_NO_CLOCK: "Dafür muss die Uhr gestellt sein"
++STR_SAVED_ARTICLES_SEARCH: "Merkliste durchsuchen"
++STR_SAVED_ARTICLES_NONE: "Nichts gefunden"
+ STR_INKQUEST_LOG: "InkQuest-Log"
+ STR_WIKI_CLEAR: "Verlauf löschen"
+ STR_WIKI_RECENT: "Verlauf"
+diff --git a/src/CrossPointSettings.h b/src/CrossPointSettings.h
+index 6bc729a22..eae45f93a 100644
+--- a/src/CrossPointSettings.h
++++ b/src/CrossPointSettings.h
+@@ -476,6 +476,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
+   uint8_t sleepScreenCoverMode = FIT;
+   // Sleep screen cover filter
+   uint8_t sleepScreenCoverFilter = NO_FILTER;
++  // Next match, weather and progress below the cover
++  uint8_t sleepInfoLine = 1;
+   // Status bar settings (statusBar retained for migration only)
+   uint8_t statusBar = FULL;
+   uint8_t statusBarChapterPageCount = 1;
+diff --git a/src/InkQuestLog.h b/src/InkQuestLog.h
+index 199bdb234..733cfbc55 100644
+--- a/src/InkQuestLog.h
++++ b/src/InkQuestLog.h
+@@ -1,7 +1,16 @@
+ #pragma once
+ 
+ // Created from CHANGELOG.md of the InkQuest repository.
+-inline constexpr char INKQUEST_LOG[] = R"LOG(== 2.1.0.27 (02.01.2027) ==
++inline constexpr char INKQUEST_LOG[] = R"LOG(== 2.1.0.28 (02.01.2027) ==
++• Zeitung: Rubriken Deutschland, Welt, Sport und Finanzen aus offenen Quellen; eine unveränderte alte Quellenliste wird ersetzt
++• Zeitung: ein Schloss zeigt, was nur als Anriss lesbar ist; jede neue Seite wird beim Laden einmal geprüft
++• Zeitung: Rubrik Wissen mit dem Artikel des Tages der Wikipedia
++• Morgenausgabe: unten rechts auf Alles laden tippen, danach ist alles ohne WLAN lesbar
++• Eintracht-News bleiben auf der Karte und sind auch ohne WLAN lesbar
++• Standby: Infozeile unter dem Cover mit nächstem Spiel, Wetter und Lesefortschritt, abschaltbar
++• Lesejahr: Rückblick mit Monaten und beendeten Büchern, über das Uhrsymbol in der Lesestatistik
++• Merkliste: Suche in Titel und Text
++== 2.1.0.27 (02.01.2027) ==
+ • Merkliste: Lesezeichen im Artikel antippen, später ohne WLAN lesen (Zeitung, Eintracht, Wikipedia)
+ • Einstellungen → System: oben stehen jetzt Version, Update-Suche und Neustart
+ • WLAN-Symbol auf der Startseite: Netze als Favoriten, mit Anzeige, ob sie in Reichweite sind
+diff --git a/src/SettingsList.cpp b/src/SettingsList.cpp
+index 119732357..1037c7ff0 100644
+--- a/src/SettingsList.cpp
++++ b/src/SettingsList.cpp
+@@ -20,6 +20,8 @@ void forEachBaseSetting(SettingVisitor visitor, void* context) {
+   add(SettingInfo::Enum(StrId::STR_SLEEP_COVER_FILTER, &CrossPointSettings::sleepScreenCoverFilter,
+                         {StrId::STR_NONE_OPT, StrId::STR_FILTER_CONTRAST, StrId::STR_INVERTED},
+                         "sleepScreenCoverFilter", StrId::STR_CAT_DISPLAY));
++  add(SettingInfo::Toggle(StrId::STR_SLEEP_INFO_LINE, &CrossPointSettings::sleepInfoLine, "sleepInfoLine",
++                          StrId::STR_CAT_DISPLAY));
+   add(SettingInfo::Toggle(StrId::STR_QUICK_RESUME_TIMEOUT, &CrossPointSettings::quickResumeSleepScreen,
+                           "quickResumeSleepScreen", StrId::STR_CAT_DISPLAY));
+   add(SettingInfo::Enum(StrId::STR_HIDE_CLOCK, &CrossPointSettings::hideClock,
+diff --git a/src/SettingsList.h b/src/SettingsList.h
+index b8b49d31b..04939c215 100644
+--- a/src/SettingsList.h
++++ b/src/SettingsList.h
+@@ -1118,7 +1118,7 @@ inline std::vector<SettingInfo> buildDisplayFrontlightSettingsList(const std::ve
+ 
+ inline std::vector<SettingInfo> buildDisplaySleepSettingsList(const std::vector<SettingInfo>& allSettings) {
+   std::vector<SettingInfo> sleepSettings;
+-  sleepSettings.reserve(4);
++  sleepSettings.reserve(5);
+ 
+   auto addSleepSetting = [&](StrId nameId, StrId displayNameId) {
+     const auto it = std::find_if(allSettings.begin(), allSettings.end(),
+@@ -1132,6 +1132,7 @@ inline std::vector<SettingInfo> buildDisplaySleepSettingsList(const std::vector<
+   addSleepSetting(StrId::STR_SLEEP_SCREEN, StrId::STR_SLEEP_SCREEN_WALLPAPER);
+   addSleepSetting(StrId::STR_SLEEP_COVER_MODE, StrId::STR_SLEEP_COVER_MODE);
+   addSleepSetting(StrId::STR_SLEEP_COVER_FILTER, StrId::STR_SLEEP_COVER_FILTER);
++  addSleepSetting(StrId::STR_SLEEP_INFO_LINE, StrId::STR_SLEEP_INFO_LINE);
+   addSleepSetting(StrId::STR_QUICK_RESUME_TIMEOUT, StrId::STR_QUICK_RESUME_TIMEOUT);
+ 
+   return sleepSettings;
+diff --git a/src/activities/boot_sleep/SleepActivity.cpp b/src/activities/boot_sleep/SleepActivity.cpp
+index 2c33cb8ba..a7e664907 100644
+--- a/src/activities/boot_sleep/SleepActivity.cpp
++++ b/src/activities/boot_sleep/SleepActivity.cpp
+@@ -43,6 +43,10 @@
+ #include "components/themes/minimal/MinimalTheme.h"
+ #include "fontIds.h"
+ #include "components/InkQuestSplashScreen.h"
++#include "components/NextMatch.h"
++#include "components/UiAppHelpers.h"
++#include "components/WeatherLook.h"
++#include "network/HomeWeather.h"
+ #include "images/Logo120.h"
+ #include "images/MoonIcon.h"
+ 
+@@ -600,14 +604,68 @@ void SleepActivity::drawIndexingLabel() const {
+   renderer.drawText(SMALL_FONT_ID, x + 8, y + 4, label);
+ }
+ 
++void SleepActivity::prepareInfoLine(const std::string& bookPath) const {
++  infoLeft.clear();
++  infoRight.clear();
++  if (!SETTINGS.sleepInfoLine) return;
++  std::string teams;
++  std::string time;
++  describeNextMatch(teams, time, true);
++  if (!teams.empty()) infoLeft = teams + " · " + time;
++  RecentBook book;
++  book.path = bookPath;
++  infoRight = RecentBookProgress::formatPercent(RecentBookProgress::loadPercent(book));
++  const auto& weather = HomeWeather::shared();
++  hasInfoLine = !infoLeft.empty() || !infoRight.empty() || (weather.hasReading() && !weather.isOld());
++}
++
++void SleepActivity::drawInfoLine() const {
++  if (!hasInfoLine) return;
++  const auto safe = UITheme::getInstance().getScreenSafeArea(renderer);
++  constexpr int HEIGHT = 40;
++  constexpr int ICON = 24;
++  const int top = safe.y + safe.height - HEIGHT;
++  const int below = renderer.getScreenHeight() - top;
++  // As for the label: the gray passes only lighten, so they leave the line alone.
++  if (renderer.getRenderMode() != GfxRenderer::BW && !renderer.grayPlanesAreAbsolute()) {
++    renderer.fillRect(0, top, renderer.getScreenWidth(), below, true);
++    return;
++  }
++  renderer.fillRect(0, top, renderer.getScreenWidth(), below, false);
++  renderer.drawLine(0, top, renderer.getScreenWidth() - 1, top);
++  const int left = safe.x + 16;
++  int right = safe.x + safe.width - 16;
++  const int y = top + (HEIGHT - renderer.getLineHeight(SMALL_FONT_ID)) / 2;
++  const auto put = [&](const std::string& text) {
++    right -= renderer.getTextWidth(SMALL_FONT_ID, text.c_str());
++    renderer.drawText(SMALL_FONT_ID, right, y, text.c_str());
++  };
++  if (!infoRight.empty()) {
++    put(infoRight);
++    right -= 18;
++  }
++  const auto& weather = HomeWeather::shared();
++  if (weather.hasReading() && !weather.isOld()) {
++    const auto& now = weather.conditions();
++    put(std::to_string(now.temperature) + "°");
++    right -= ICON + 4;
++    drawLucideIcon(renderer, weatherLook(now.code, now.isDay).small, right, top + (HEIGHT - ICON) / 2);
++    right -= 18;
++  }
++  if (!infoLeft.empty()) {
++    renderer.drawText(SMALL_FONT_ID, left, y,
++                      renderer.truncatedText(SMALL_FONT_ID, infoLeft.c_str(), std::max(0, right - left)).c_str());
++  }
++}
++
+ void SleepActivity::displayMonochromeSleepScreen() const {
+-  drawIndexingLabel();
++  drawLabels();
+   renderer.displayBuffer(HalDisplay::HALF_REFRESH, TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
+   monochromeFrame = true;
+ }
+ 
+ void SleepActivity::copySleepGrayPlane() const {
+-  drawIndexingLabel();
++  drawLabels();
+   if (renderer.getRenderMode() == GfxRenderer::GRAYSCALE_LSB)
+     renderer.copyGrayscaleLsbBuffers();
+   else
+@@ -935,7 +993,7 @@ bool SleepActivity::renderBitmapSleepScreen(Bitmap& bitmap) const {
+     return true;
+   }
+ 
+-  if (!direct) drawIndexingLabel();
++  if (!direct) drawLabels();
+   // Prefer the Direct waveform where the panel implements it: it folds the B/W
+   // base into the grayscale pass rather than pushing a separate base refresh
+   // first. Cover tone selection is independent of the panel refresh mode.
+@@ -996,7 +1054,9 @@ void SleepActivity::renderCoverSleepScreen() const {
+         file.close();
+         return;
+       }
++      prepareInfoLine(path);
+       const bool success = renderBitmapSleepScreen(bitmap);
++      hasInfoLine = false;
+       file.close();
+       if (success) return;
+     }
+diff --git a/src/activities/boot_sleep/SleepActivity.h b/src/activities/boot_sleep/SleepActivity.h
+index f6062a7b3..b22f7baf3 100644
+--- a/src/activities/boot_sleep/SleepActivity.h
++++ b/src/activities/boot_sleep/SleepActivity.h
+@@ -43,6 +43,14 @@ class SleepActivity final : public Activity {
+   mutable std::string preparationArtwork;          // Reuse a shuffled image for the final sleep frame.
+   ChargingBookPreparation* preparation = nullptr;  // Borrowed only while goToSleep waits.
+   void drawIndexingLabel() const;
++  // Reads what the line below the cover shows: next match, weather, progress.
++  void prepareInfoLine(const std::string& bookPath) const;
++  void drawInfoLine() const;
++  // Both, in each of the passes that make up a picture with grays.
++  void drawLabels() const {
++    drawInfoLine();
++    drawIndexingLabel();
++  }
+   void displayMonochromeSleepScreen() const;
+   void copySleepGrayPlane() const;
+   void renderDefaultSleepScreen() const;
+@@ -64,6 +72,9 @@ class SleepActivity final : public Activity {
+   void renderBlankSleepScreen() const;
+   void renderOverlaySleepScreen(Bitmap* cover = nullptr) const;
+   mutable bool monochromeFrame = false;
++  mutable bool hasInfoLine = false;
++  mutable std::string infoLeft;
++  mutable std::string infoRight;
+   bool canSnapshotOverlayBackground = false;
+   bool overlayBackgroundAvailable = false;
+   bool quickResumeBackgroundAvailable = true;
+diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
+index 98622ba57..42c4b1d65 100644
+--- a/src/activities/home/HomeActivity.cpp
++++ b/src/activities/home/HomeActivity.cpp
+@@ -52,6 +52,7 @@
+ #include "components/themes/lyra/LyraCarouselTheme.h"
+ #include "components/themes/minimal/MinimalTheme.h"
+ #include "fontIds.h"
++#include "components/NextMatch.h"
+ #include "network/TeamSchedule.h"
+ 
+ namespace {
+@@ -493,30 +494,6 @@ bool hasValidCarouselDiskCache(const std::vector<RecentBook>& recentBooks, const
+ }
+ 
+ // Next match of Eintracht Frankfurt from the saved season; no connection needed.
+-void describeNextMatch(std::string& teams, std::string& time) {
+-  TeamSchedule schedule;
+-  schedule.load(false);
+-  const size_t next = schedule.nextIndex();
+-  const int64_t now = TeamSchedule::localNow();
+-  if (now == 0 || next >= schedule.matches().size()) return;
+-  const auto& match = schedule.matches()[next];
+-  const char* code = TeamSchedule::codeOf(match.opponentId);
+-  const std::string own = TeamSchedule::codeOf(TeamSchedule::TEAM_ID);
+-  const std::string other = code ? code : match.opponent;
+-  teams = match.home ? own + " – " + other : other + " – " + own;
+-  if (match.start <= now) {
+-    time = tr(STR_TEAM_RUNNING);
+-    return;
+-  }
+-  char clock[12];
+-  char date[16];
+-  InfoPage::formatTime(match.start, clock, sizeof(clock));
+-  InfoPage::formatDate(match.start, false, date, sizeof(date));
+-  time = (match.start / 86400 == now / 86400 ? std::string(tr(STR_STATS_TODAY_LBL))
+-                                             : std::string(I18N.get(InfoPage::weekdayLabel(match.start))) + " " + date) +
+-         " · " + clock;
+-}
+-
+ int getVisibleRecentBookCount(const std::vector<RecentBook>& recentBooks) {
+   const auto& metrics = UITheme::getInstance().getMetrics();
+   return std::min(static_cast<int>(recentBooks.size()), metrics.homeRecentBooksCount);
+diff --git a/src/activities/reader/BookStatsActivity.cpp b/src/activities/reader/BookStatsActivity.cpp
+index 170b74112..17531c910 100644
+--- a/src/activities/reader/BookStatsActivity.cpp
++++ b/src/activities/reader/BookStatsActivity.cpp
+@@ -1,4 +1,5 @@
+ #include "BookStatsActivity.h"
++#include "YearReviewActivity.h"
+ 
+ #include <I18n.h>
+ 
+@@ -435,6 +436,13 @@ void BookStatsActivity::loop() {
+     return;
+   }
+ 
++  if (page == Page::PerBook && mappedInput.wasItemTapped(syncTarget) &&
++      syncTarget == BookStatsTouchTarget::YearReview) {
++    startActivityForResult(std::make_unique<YearReviewActivity>(renderer, mappedInput),
++                           [this](const ActivityResult&) { requestUpdate(); });
++    return;
++  }
++
+   if (usesNoRtcSingleScreenLayout()) {
+     if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+       mappedInput.suppressNextBackRelease();
+diff --git a/src/activities/reader/BookStatsView.cpp b/src/activities/reader/BookStatsView.cpp
+index 9cc490f34..f22ebf8ef 100644
+--- a/src/activities/reader/BookStatsView.cpp
++++ b/src/activities/reader/BookStatsView.cpp
+@@ -151,10 +151,18 @@ int statsAvailableHeight(const GfxRenderer& renderer, const bool showButtonHints
+ }
+ 
+ void drawStatsHeader(GfxRenderer& renderer, const MappedInputManager* mappedInput, const char* title,
+-                     const bool showButtonHints, const bool showDate = false, const bool showSyncAction = false) {
++                     const bool showButtonHints, const bool showDate = false, const bool showSyncAction = false,
++                     const bool showYearAction = false) {
+   if (mappedInput && mappedInput->hasTouchHardware()) {
+     TouchHeaderBackButton::drawCompact(renderer, title, false, showDate, TouchHeaderBackButton::TITLE_VERTICAL_OFFSET,
+-                                       showSyncAction ? TouchHeaderBackButton::TRAILING_ACTION_RESERVE : 0);
++                                       showSyncAction || showYearAction ? TouchHeaderBackButton::TRAILING_ACTION_RESERVE
++                                                                        : 0);
++    if (showYearAction) {
++      const Rect header = TouchHeaderBackButton::compactHeaderRect(renderer);
++      TouchHeaderBackButton::drawTrailingIcon(renderer, header, icon_history_32);
++      TouchRegistry::getInstance().add(TouchHeaderBackButton::trailingTouchRect(header),
++                                       BookStatsTouchTarget::YearReview, TouchRegistry::Item);
++    }
+     if (showSyncAction) {
+       // Touch has no Confirm hint, so Sync Reading Stats sits opposite the back button.
+       const Rect header = TouchHeaderBackButton::compactHeaderRect(renderer);
+@@ -615,7 +623,7 @@ void renderPerBookStatsPage(GfxRenderer& renderer, const MappedInputManager* map
+   const bool showRtcStats = shouldShowRtcBasedStats();
+   const auto& metrics = UITheme::getInstance().getMetrics();
+   const auto& layout = getStatsLayout(renderer, mappedInput, false, showButtonHints, showRtcStats);
+-  drawStatsHeader(renderer, mappedInput, tr(STR_READING_STATS), showButtonHints, true);
++  drawStatsHeader(renderer, mappedInput, tr(STR_READING_STATS), showButtonHints, true, false, showMoreButton);
+   const auto safe = statsSafeArea(renderer, showButtonHints);
+   const int cardX = safe.x + metrics.contentSidePadding;
+   const int cardW = safe.width - metrics.contentSidePadding * 2;
+diff --git a/src/activities/reader/BookStatsView.h b/src/activities/reader/BookStatsView.h
+index de5c19c78..ae2bd93d3 100644
+--- a/src/activities/reader/BookStatsView.h
++++ b/src/activities/reader/BookStatsView.h
+@@ -18,6 +18,7 @@ constexpr int DateAdjustDown = 21;
+ constexpr int DateSave = 22;
+ constexpr int DateCancel = 23;
+ constexpr int SyncAll = 24;
++constexpr int YearReview = 25;
+ 
+ constexpr int dateField(const int index) { return DateFieldBase + index; }
+ }  // namespace BookStatsTouchTarget
+diff --git a/src/activities/reader/DailyReadingStats.cpp b/src/activities/reader/DailyReadingStats.cpp
+index 7adf0a358..3623e7d78 100644
+--- a/src/activities/reader/DailyReadingStats.cpp
++++ b/src/activities/reader/DailyReadingStats.cpp
+@@ -535,6 +535,24 @@ bool secondsFor(uint32_t day, uint32_t& seconds) {
+   return true;
+ }
+ 
++bool monthSeconds(const uint32_t day, std::array<uint32_t, 31>& seconds) {
++  seconds.fill(0);
++  uint32_t first;
++  uint8_t count;
++  Month month;
++  if (!prepareDirectory() || !monthFor(day, first, count) || !migrateMonth(first, count) ||
++      !loadMonth(first, count, month)) {
++    return false;
++  }
++  for (uint8_t i = 0; i < count; ++i) seconds[i] = month.days[i].seconds;
++  for (const auto& entry : cache) {
++    if (entry.day != UINT32_MAX && entry.day >= first && entry.day < first + count) {
++      seconds[entry.day - first] = entry.counter.seconds;
++    }
++  }
++  return true;
++}
++
+ Summary summarize(uint32_t today) {
+   constexpr uint32_t days = 7;
+   Summary summary;
+diff --git a/src/activities/reader/DailyReadingStats.h b/src/activities/reader/DailyReadingStats.h
+index dae5e2e47..14452f0dd 100644
+--- a/src/activities/reader/DailyReadingStats.h
++++ b/src/activities/reader/DailyReadingStats.h
+@@ -1,4 +1,6 @@
+ #pragma once
++#include <array>
++
+ #include "ReadingStatsUtils.h"
+ #include "StatsCounterId.h"
+ 
+@@ -22,6 +24,8 @@ bool uploadPending(bool (*upload)(void*, uint32_t day, uint32_t seconds), void*
+ bool pruneSyncedMonths(const ReadingStatsDate& today);
+ // Seconds for one day, including accepted seconds not yet checkpointed to SD.
+ bool secondsFor(uint32_t day, uint32_t& seconds);
++// The same for each day of the month that contains day, with a single read.
++bool monthSeconds(uint32_t day, std::array<uint32_t, 31>& seconds);
+ 
+ // Today plus a 7-calendar-day average. Days without reading count as zero.
+ struct Summary {
+diff --git a/src/activities/reader/YearReviewActivity.cpp b/src/activities/reader/YearReviewActivity.cpp
+new file mode 100644
+index 000000000..652a77df6
+--- /dev/null
++++ b/src/activities/reader/YearReviewActivity.cpp
+@@ -0,0 +1,228 @@
++#include "YearReviewActivity.h"
++
++#include <Epub.h>
++#include <GfxRenderer.h>
++#include <I18n.h>
++#include <Logging.h>
++
++#include <algorithm>
++#include <cstdio>
++
++#include "BookReadingStats.h"
++#include "DailyReadingStats.h"
++#include "MappedInputManager.h"
++#include "ReadingStatsUtils.h"
++#include "components/InfoPage.h"
++#include "components/TouchHeaderBackButton.h"
++#include "fontIds.h"
++
++namespace {
++constexpr int HEAD_HEIGHT = 56;
++constexpr int CHART_HEIGHT = 150;
++constexpr int BOOK_ROW_HEIGHT = 40;
++constexpr int ENTRIES_PER_STEP = 8;
++
++std::string durationText(const uint32_t seconds) {
++  if (seconds == 0) return "0m";
++  char text[24];
++  formatCompactReadingDuration(seconds, text, sizeof(text));
++  return text;
++}
++}  // namespace
++
++YearReviewActivity::Year YearReviewActivity::load(const int number) {
++  Year result;
++  result.number = number;
++  int streak = 0;
++  for (int month = 1; month <= 12; ++month) {
++    ReadingStatsDate first;
++    first.year = static_cast<uint16_t>(number);
++    first.month = static_cast<uint8_t>(month);
++    first.day = 1;
++    std::array<uint32_t, 31> days{};
++    if (!DailyReadingStats::monthSeconds(readingStatsDayIndex(first), days)) {
++      LOG_ERR("YEAR", "Cannot read month %d", month);
++      streak = 0;
++      continue;
++    }
++    const int count = daysInMonth(first.year, first.month);
++    for (int day = 0; day < count; ++day) {
++      const uint32_t seconds = days[static_cast<size_t>(day)];
++      result.months[static_cast<size_t>(month - 1)] += seconds;
++      result.total += seconds;
++      streak = seconds > 0 ? streak + 1 : 0;
++      if (seconds > 0) ++result.days;
++      result.streak = std::max(result.streak, streak);
++    }
++  }
++  return result;
++}
++
++bool YearReviewActivity::hasData(const Year& value) const {
++  return value.total > 0 || std::any_of(finishedBooks.begin(), finishedBooks.end(),
++                                        [&](const FinishedBook& book) { return book.year == value.number; });
++}
++
++void YearReviewActivity::show(const int number) {
++  const Year next = load(number);
++  const Year before = load(number - 1);
++  {
++    RenderLock lock(*this);
++    year = next;
++    hasPrevious = hasData(before);
++  }
++  requestUpdate();
++}
++
++void YearReviewActivity::onEnter() {
++  Activity::onEnter();
++  ReadingStatsDateTime now;
++  if (getCurrentLocalDailyReadingDateTime(now)) currentYear = now.date.year;
++  if (currentYear == 0) {
++    requestUpdate();
++    return;
++  }
++  books = std::make_unique<ProgressBookIterator>("/");
++  show(currentYear);
++}
++
++bool YearReviewActivity::searchBooks() {
++  for (int step = 0; step < ENTRIES_PER_STEP; ++step) {
++    std::string path;
++    const auto result = books->next(path);
++    if (result == ProgressBookIterator::Result::Done || result == ProgressBookIterator::Result::Error) return false;
++    if (result != ProgressBookIterator::Result::Book) continue;
++    const std::string cache = Epub::cachePathForFilePath(path, "/.crosspoint");
++    if (!BookReadingStats::peekCompleted(cache)) continue;
++    const auto stats = BookReadingStats::load(cache);
++    if (!stats.finishedDate.isValid()) continue;
++    FinishedBook book;
++    Epub epub(path, "/.crosspoint");
++    if (epub.load(true, true, Epub::XLocationLoadMode::Skip)) {
++      book.title = epub.getTitle();
++      if (!book.title.empty() && !epub.getAuthor().empty()) book.title += " · " + epub.getAuthor();
++    }
++    if (book.title.empty()) book.title = path.substr(path.find_last_of('/') + 1);
++    book.year = stats.finishedDate.year;
++    book.dayOfYear = stats.finishedDate.month * 32 + stats.finishedDate.day;
++    RenderLock lock(*this);
++    finishedBooks.push_back(std::move(book));
++  }
++  return true;
++}
++
++Rect YearReviewActivity::headRect() const {
++  const Rect content = InfoPage::contentRect(renderer);
++  return Rect{content.x, content.y - 6, content.width, HEAD_HEIGHT};
++}
++
++void YearReviewActivity::loop() {
++  if (TouchHeaderBackButton::wasTapped(mappedInput, TouchHeaderBackButton::standardHeaderRect(renderer)) ||
++      mappedInput.wasReleased(MappedInputManager::Button::Back)) {
++    finish();
++    return;
++  }
++  const Rect head = headRect();
++  const auto swipe = mappedInput.wasSwipe();
++  const bool previous = swipe == MappedInputManager::SwipeDir::Right ||
++                        mappedInput.wasTapInRect(head.x, head.y, head.width / 3, head.height);
++  const bool next = swipe == MappedInputManager::SwipeDir::Left ||
++                    mappedInput.wasTapInRect(head.x + head.width * 2 / 3, head.y, head.width / 3, head.height);
++  if (previous && hasPrevious) {
++    show(year.number - 1);
++  } else if (next && year.number < currentYear) {
++    show(year.number + 1);
++  } else if (books && !searchBooks()) {
++    {
++      RenderLock lock(*this);
++      std::sort(finishedBooks.begin(), finishedBooks.end(),
++                [](const FinishedBook& a, const FinishedBook& b) { return a.dayOfYear > b.dayOfYear; });
++      books.reset();
++    }
++    show(year.number);
++  }
++}
++
++void YearReviewActivity::render(RenderLock&&) {
++  renderer.clearScreen();
++  TouchHeaderBackButton::drawCentered(renderer, TouchHeaderBackButton::standardHeaderRect(renderer), tr(STR_YEAR));
++  if (currentYear == 0) {
++    InfoPage::drawMessage(renderer, tr(STR_YEAR_NO_CLOCK));
++    renderer.displayBuffer();
++    return;
++  }
++  const Rect content = InfoPage::contentRect(renderer);
++  const int smallH = renderer.getLineHeight(SMALL_FONT_ID);
++  const int titleH = renderer.getLineHeight(UI_12_FONT_ID);
++  const Rect head = headRect();
++  const int headY = head.y + (head.height - titleH) / 2;
++  InfoPage::drawCentered(renderer, UI_12_FONT_ID, head.x, head.width, headY, std::to_string(year.number).c_str(), true);
++  const int sideY = head.y + (head.height - smallH) / 2;
++  if (hasPrevious) renderer.drawText(SMALL_FONT_ID, head.x, sideY, ("‹ " + std::to_string(year.number - 1)).c_str());
++  if (year.number < currentYear) {
++    InfoPage::drawRight(renderer, SMALL_FONT_ID, head.x + head.width, sideY,
++                        (std::to_string(year.number + 1) + " ›").c_str(), false);
++  }
++  int y = InfoPage::drawRule(renderer, content, head.y + head.height);
++
++  const bool searching = books != nullptr;
++  const int count = static_cast<int>(std::count_if(finishedBooks.begin(), finishedBooks.end(),
++                                                   [&](const FinishedBook& book) { return book.year == year.number; }));
++  const std::string total = durationText(year.total);
++  const std::string days = std::to_string(year.days);
++  const std::string finishedText = searching ? "…" : std::to_string(count);
++  const std::string streak =
++      std::to_string(year.streak) + " " + (year.streak == 1 ? tr(STR_STATS_DAY) : tr(STR_STATS_DAYS));
++  const char* labels[InfoPage::FIGURES] = {tr(STR_YEAR_READ), tr(STR_YEAR_DAYS), tr(STR_YEAR_BOOKS), tr(STR_YEAR_STREAK)};
++  const int figuresH = InfoPage::figuresHeight(renderer);
++  InfoPage::drawFigures(renderer, Rect{content.x, y, content.width, figuresH}, labels,
++                        {total.c_str(), days.c_str(), finishedText.c_str(), streak.c_str()});
++  y = InfoPage::drawRule(renderer, content, y + figuresH + InfoPage::SECTION_GAP);
++
++  // One bar for each month.
++  const uint32_t most = *std::max_element(year.months.begin(), year.months.end());
++  const int base = y + CHART_HEIGHT - smallH - 6;
++  for (int month = 0; month < 12; ++month) {
++    const int x = content.x + content.width * month / 12;
++    const int width = content.x + content.width * (month + 1) / 12 - x;
++    const uint32_t seconds = year.months[static_cast<size_t>(month)];
++    if (seconds > 0) {
++      const int height = std::max(3, static_cast<int>(static_cast<uint64_t>(base - y) * seconds / most));
++      renderer.fillRect(x + width / 5, base - height, width * 3 / 5, height);
++    }
++    InfoPage::drawCentered(renderer, SMALL_FONT_ID, x, width, base + 6, std::to_string(month + 1).c_str(),
++                           seconds > 0 && seconds == most);
++  }
++  renderer.drawLine(content.x, base, content.x + content.width - 1, base);
++  y += CHART_HEIGHT + InfoPage::SECTION_GAP;
++  if (most > 0) {
++    static constexpr StrId MONTHS[] = {StrId::STR_MONTH_JAN, StrId::STR_MONTH_FEB, StrId::STR_MONTH_MAR,
++                                       StrId::STR_MONTH_APR, StrId::STR_MONTH_MAY, StrId::STR_MONTH_JUN,
++                                       StrId::STR_MONTH_JUL, StrId::STR_MONTH_AUG, StrId::STR_MONTH_SEP,
++                                       StrId::STR_MONTH_OCT, StrId::STR_MONTH_NOV, StrId::STR_MONTH_DEC};
++    const auto best = std::max_element(year.months.begin(), year.months.end()) - year.months.begin();
++    const std::string text =
++        std::string(tr(STR_YEAR_BEST)) + " " + I18N.get(MONTHS[best]) + ", " + durationText(most);
++    InfoPage::drawCentered(renderer, SMALL_FONT_ID, content.x, content.width, y, text.c_str(), false);
++    y += smallH + InfoPage::SECTION_GAP;
++  }
++  y = InfoPage::drawRule(renderer, content, y);
++
++  if (count == 0) {
++    renderer.drawText(SMALL_FONT_ID, content.x, y, searching ? tr(STR_YEAR_SEARCHING) : tr(STR_YEAR_NO_BOOKS));
++  }
++  const int rows = std::max(0, (content.y + content.height - y) / BOOK_ROW_HEIGHT);
++  const int shown = count > rows ? rows - 1 : count;  // The last row says how many more there are
++  int row = 0;
++  for (const auto& book : finishedBooks) {
++    if (book.year != year.number || row >= shown) continue;
++    const int top = y + row++ * BOOK_ROW_HEIGHT;
++    renderer.drawText(SMALL_FONT_ID, content.x, top + (BOOK_ROW_HEIGHT - smallH) / 2 - 6,
++                      renderer.truncatedText(SMALL_FONT_ID, book.title.c_str(), content.width).c_str());
++  }
++  if (count > shown && shown >= 0) {
++    renderer.drawText(SMALL_FONT_ID, content.x, y + shown * BOOK_ROW_HEIGHT + (BOOK_ROW_HEIGHT - smallH) / 2 - 6,
++                      ("+ " + std::to_string(count - shown)).c_str());
++  }
++  renderer.displayBuffer();
++}
+diff --git a/src/activities/reader/YearReviewActivity.h b/src/activities/reader/YearReviewActivity.h
+new file mode 100644
+index 000000000..b176061c3
+--- /dev/null
++++ b/src/activities/reader/YearReviewActivity.h
+@@ -0,0 +1,49 @@
++#pragma once
++
++#include <array>
++#include <memory>
++#include <string>
++#include <vector>
++
++#include "activities/Activity.h"
++#include "components/themes/BaseTheme.h"
++#include "sync/ProgressBookIterator.h"
++
++// One year of reading on a page: time, days, longest streak, the months and
++// the finished books. Opened from the reading statistics.
++class YearReviewActivity final : public Activity {
++ public:
++  YearReviewActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
++      : Activity("YearReview", renderer, mappedInput) {}
++
++  void onEnter() override;
++  void loop() override;
++  void render(RenderLock&&) override;
++
++ private:
++  struct Year {
++    int number = 0;
++    std::array<uint32_t, 12> months{};  // Seconds
++    uint32_t total = 0;
++    int days = 0;
++    int streak = 0;
++  };
++  struct FinishedBook {
++    int year = 0;
++    int dayOfYear = 0;
++    std::string title;
++  };
++
++  static Year load(int number);
++  void show(int number);
++  bool hasData(const Year& value) const;
++  // Looks a few opened books further; false when all were seen.
++  bool searchBooks();
++  Rect headRect() const;
++
++  Year year;
++  int currentYear = 0;
++  bool hasPrevious = false;
++  std::vector<FinishedBook> finishedBooks;
++  std::unique_ptr<ProgressBookIterator> books;  // Only while searching
++};
+diff --git a/src/activities/util/FootballActivity.cpp b/src/activities/util/FootballActivity.cpp
+index 1eb0aee3a..acb85152d 100644
+--- a/src/activities/util/FootballActivity.cpp
++++ b/src/activities/util/FootballActivity.cpp
+@@ -437,7 +437,13 @@ void FootballActivity::handleTap(const int x, const int y) {
+   const Rect tab = tabRect(0, TABS);
+   if (y >= tab.y && y < tab.y + tab.height) {
+     const auto next = static_cast<View>(std::clamp((x - tab.x) / tab.width, 0, TABS - 1));
+-    if (next == View::News && news.isOld()) loadNews(false);
++    if (next == View::News) {
++      {
++        RenderLock lock(*this);
++        news.load();
++      }
++      if (news.isOld()) loadNews(false);
++    }
+     if (next == View::Scorers) {
+       topScorer = 0;
+       scorersPending = true;
+diff --git a/src/activities/util/MorningActivity.cpp b/src/activities/util/MorningActivity.cpp
+new file mode 100644
+index 000000000..d68ccbd07
+--- /dev/null
++++ b/src/activities/util/MorningActivity.cpp
+@@ -0,0 +1,208 @@
++#include "MorningActivity.h"
++
++#include <GfxRenderer.h>
++#include <I18n.h>
++
++#include <cstdio>
++
++#include "MappedInputManager.h"
++#include "components/InfoPage.h"
++#include "components/TouchHeaderBackButton.h"
++#include "fontIds.h"
++
++namespace {
++constexpr int ROW_HEIGHT = 58;
++constexpr uint32_t COUNT_REPAINT_MS = 3000;  // Each repaint costs more than the number is worth
++}  // namespace
++
++void MorningActivity::onEnter() {
++  Activity::onEnter();
++  paper.load();
++  paper.holdSaves();
++  schedule.load();
++  news.load();
++  if (wifi.start() == QuietWifi::State::NoNetwork) step = Step::Done;
++  requestUpdate();
++}
++
++void MorningActivity::onExit() {
++  weather.stop();
++  schedule.stop();
++  news.stop();
++  paper.stop();  // Writes what has arrived
++  wifi.stop();
++  Activity::onExit();
++}
++
++void MorningActivity::begin(const Step next) {
++  step = next;
++  if (next == Step::Done) {
++    paper.stop();
++    wifi.stop();
++    requestUpdate();
++    return;
++  }
++  states[static_cast<size_t>(next) - 1] = State::Running;
++  bool started = false;
++  switch (next) {
++    case Step::Weather:
++      started = weather.start(true);
++      break;
++    case Step::Matches:
++      started = schedule.start(true);
++      break;
++    case Step::ClubNews:
++      started = news.start(false);
++      break;
++    case Step::Paper:
++      started = paper.startEdition();
++      break;
++    case Step::Articles:
++      for (const auto& part : paper.sections()) {
++        for (const auto& entry : part.articles) {
++          if (!entry.complete && !entry.blocked && !entry.link.empty()) ++wanted;
++          if (!entry.complete && entry.blocked) ++excerpts;
++        }
++      }
++      started = startNextArticle();
++      if (!started) {
++        finishStep(true);  // Everything is there already
++        return;
++      }
++      break;
++    default:
++      break;
++  }
++  if (!started) finishStep(false);
++  requestUpdate();
++}
++
++void MorningActivity::finishStep(const bool succeeded) {
++  states[static_cast<size_t>(step) - 1] = succeeded ? State::Ready : State::Failed;
++  begin(static_cast<Step>(static_cast<int>(step) + 1));
++}
++
++bool MorningActivity::startNextArticle() {
++  const auto& sections = paper.sections();
++  for (; section < sections.size(); ++section, article = 0) {
++    while (article < sections[section].articles.size()) {
++      const auto& entry = sections[section].articles[article++];
++      if (!entry.complete && !entry.blocked && paper.startArticle(entry)) return true;
++    }
++  }
++  return false;
++}
++
++void MorningActivity::pollStep() {
++  switch (step) {
++    case Step::Joining: {
++      const auto state = wifi.poll();
++      if (state == QuietWifi::State::Joining) return;
++      connected = state == QuietWifi::State::Ready;
++      begin(connected ? Step::Weather : Step::Done);
++      return;
++    }
++    case Step::Weather:
++      if (weather.poll(true) == HomeWeather::Event::Repaint) finishStep(weather.problem() == HomeWeather::Problem::None);
++      return;
++    case Step::Matches:
++      if (!schedule.poll()) return;
++      schedule.finishRefresh();
++      finishStep(schedule.problem() == TeamSchedule::Problem::None);
++      return;
++    case Step::ClubNews:
++      if (!news.poll()) return;
++      news.finishLoading();
++      finishStep(news.problem() == NewsFeed::Problem::None);
++      return;
++    case Step::Paper: {
++      const auto event = paper.poll();
++      if (event != Newspaper::Event::Edition) return;
++      paper.finish(event);
++      finishStep(paper.problem() == Newspaper::Problem::None);
++      return;
++    }
++    case Step::Articles: {
++      const auto event = paper.poll();
++      if (event != Newspaper::Event::Article) return;
++      paper.finish(event);
++      if (paper.outcome() != ArticleReader::Outcome::Complete) ++excerpts;
++      {
++        RenderLock lock(*this);
++        ++loaded;
++      }
++      if (!startNextArticle()) {
++        finishStep(true);
++      } else if (millis() - shownAt >= COUNT_REPAINT_MS) {
++        shownAt = millis();
++        requestUpdate();
++      }
++      return;
++    }
++    case Step::Done:
++      return;
++  }
++}
++
++void MorningActivity::loop() {
++  if (TouchHeaderBackButton::wasTapped(mappedInput, TouchHeaderBackButton::standardHeaderRect(renderer)) ||
++      mappedInput.wasReleased(MappedInputManager::Button::Back)) {
++    finish();
++    return;
++  }
++  int x = 0;
++  int y = 0;
++  if (step == Step::Done && mappedInput.wasScreenTapped(x, y)) {
++    finish();
++    return;
++  }
++  if (!mappedInput.wasScreenTouchDown(x, y)) pollStep();
++}
++
++void MorningActivity::render(RenderLock&&) {
++  renderer.clearScreen();
++  TouchHeaderBackButton::drawCentered(renderer, TouchHeaderBackButton::standardHeaderRect(renderer), tr(STR_MORNING));
++  const Rect content = InfoPage::contentRect(renderer);
++  const int textH = renderer.getLineHeight(UI_10_FONT_ID);
++  const int smallH = renderer.getLineHeight(SMALL_FONT_ID);
++  const char* labels[ROWS] = {tr(STR_MORNING_WEATHER), tr(STR_MORNING_MATCHES), tr(STR_MORNING_CLUB), tr(STR_NEWSPAPER),
++                              tr(STR_MORNING_ARTICLES)};
++  for (int i = 0; i < ROWS; ++i) {
++    const int top = content.y + i * ROW_HEIGHT;
++    if (i > 0) InfoPage::drawDottedRow(renderer, content.x, top, content.width);
++    const State state = states[static_cast<size_t>(i)];
++    renderer.drawText(UI_10_FONT_ID, content.x, top + (ROW_HEIGHT - textH) / 2, labels[i], true,
++                      state == State::Running ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
++    char text[32] = "";
++    if (i == ROWS - 1 && wanted > 0 && state != State::Waiting) {
++      snprintf(text, sizeof(text), tr(STR_MORNING_COUNT), loaded, wanted);
++    } else if (state != State::Waiting) {
++      snprintf(text, sizeof(text), "%s",
++               state == State::Running ? tr(STR_MORNING_RUNNING)
++               : state == State::Ready ? tr(STR_MORNING_READY)
++                                       : tr(STR_MORNING_FAILED));
++    }
++    InfoPage::drawRight(renderer, SMALL_FONT_ID, content.x + content.width, top + (ROW_HEIGHT - smallH) / 2, text,
++                        state == State::Ready);
++  }
++  const int below = content.y + ROWS * ROW_HEIGHT + 30;
++  const auto line = [&](const int index, const char* text, const bool bold) {
++    InfoPage::drawCentered(renderer, bold ? UI_10_FONT_ID : SMALL_FONT_ID, content.x, content.width,
++                           below + index * (textH + 8), text, bold);
++  };
++  if (step == Step::Joining) {
++    line(0, tr(STR_NETWORKS_JOINING), false);
++  } else if (step != Step::Done) {
++    line(0, tr(STR_MORNING_HINT), false);
++  } else if (!connected) {
++    line(0, tr(STR_WEATHER_NO_CONNECTION), true);
++  } else {
++    line(0, tr(STR_MORNING_DONE), true);
++    if (excerpts > 0) {
++      char text[64];
++      snprintf(text, sizeof(text), tr(STR_MORNING_EXCERPTS), excerpts);
++      line(1, text, false);
++    }
++  }
++  renderer.displayBuffer();
++}
+diff --git a/src/activities/util/MorningActivity.h b/src/activities/util/MorningActivity.h
+new file mode 100644
+index 000000000..92ddcc3c0
+--- /dev/null
++++ b/src/activities/util/MorningActivity.h
+@@ -0,0 +1,53 @@
++#pragma once
++
++#include <array>
++#include <string>
++
++#include "activities/Activity.h"
++#include "components/themes/BaseTheme.h"
++#include "network/HomeWeather.h"
++#include "network/NewsFeed.h"
++#include "network/Newspaper.h"
++#include "network/QuietWifi.h"
++#include "network/TeamSchedule.h"
++
++// Loads everything for a day without Wi-Fi in one go: weather, matches, club
++// news, the newspaper and the whole text of each of its articles. One
++// connection serves all of it and is closed at the end.
++class MorningActivity final : public Activity {
++ public:
++  MorningActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
++      : Activity("Morning", renderer, mappedInput), weather(HomeWeather::shared()) {}
++
++  void onEnter() override;
++  void onExit() override;
++  void loop() override;
++  void render(RenderLock&&) override;
++  bool preventAutoSleep() override { return step != Step::Done; }
++
++ private:
++  enum class Step : uint8_t { Joining, Weather, Matches, ClubNews, Paper, Articles, Done };
++  enum class State : uint8_t { Waiting, Running, Ready, Failed };
++  static constexpr int ROWS = 5;  // Weather to Articles
++
++  void begin(Step next);
++  void finishStep(bool succeeded);
++  void pollStep();
++  // The next article without its whole text; false when there is none.
++  bool startNextArticle();
++
++  HomeWeather& weather;
++  TeamSchedule schedule;
++  NewsFeed news;
++  Newspaper paper;
++  QuietWifi wifi;
++  Step step = Step::Joining;
++  std::array<State, ROWS> states{};
++  bool connected = false;
++  size_t section = 0;
++  size_t article = 0;
++  int wanted = 0;
++  int loaded = 0;
++  int excerpts = 0;
++  uint32_t shownAt = 0;
++};
+diff --git a/src/activities/util/NewspaperActivity.cpp b/src/activities/util/NewspaperActivity.cpp
+index a3d4f11fc..bec75a1ee 100644
+--- a/src/activities/util/NewspaperActivity.cpp
++++ b/src/activities/util/NewspaperActivity.cpp
+@@ -7,6 +7,7 @@
+ #include <cstdio>
+ 
+ #include "MappedInputManager.h"
++#include "MorningActivity.h"
+ #include "SavedArticlesActivity.h"
+ #include "activities/settings/FontDownloadActivity.h"
+ #include "components/InfoPage.h"
+@@ -35,6 +36,17 @@ std::string shortTime(const int64_t localSeconds) {
+   if (localSeconds / 86400 == TeamSchedule::localNow() / 86400) return time;
+   return std::string(I18N.get(InfoPage::weekdayLabel(localSeconds))) + " " + time;
+ }
++constexpr int LOCK_WIDTH = 14;
++constexpr int LOCK_HEIGHT = 18;
++
++// A small padlock: only an excerpt of this article is free.
++void drawLock(const GfxRenderer& renderer, const int x, const int y) {
++  renderer.fillRect(x, y + 8, LOCK_WIDTH, LOCK_HEIGHT - 8);
++  renderer.fillRect(x + 3, y + 1, 2, 8);
++  renderer.fillRect(x + LOCK_WIDTH - 5, y + 1, 2, 8);
++  renderer.fillRect(x + 4, y, LOCK_WIDTH - 8, 2);
++  renderer.fillRect(x + LOCK_WIDTH / 2 - 1, y + 11, 2, 4, false);
++}
+ }  // namespace
+ 
+ void NewspaperActivity::onEnter() {
+@@ -126,6 +138,8 @@ std::string NewspaperActivity::excerptNote() const {
+   switch (paper.outcome()) {
+     case Outcome::Paid:
+       return tr(STR_NEWS_PAID);
++    case Outcome::Wall:
++      return tr(STR_NEWS_WALL);
+     case Outcome::Refused:
+       return std::string(tr(STR_NEWS_REFUSED)) + " (" + std::to_string(paper.httpStatus()) +
+              (paper.failure().empty() ? "" : ": " + paper.failure()) + ")";
+@@ -183,14 +197,17 @@ void NewspaperActivity::openArticle(const int section, const int index) {
+     openedSource = article.source;
+   }
+   reading = true;
+-  loadPage(article);
++  loadPage(article, false);
+ }
+ 
+-void NewspaperActivity::loadPage(const Article& article) {
+-  articleLoading = !article.complete && paper.startArticle(article);
++void NewspaperActivity::loadPage(const Article& article, const bool requestedByUser) {
++  // Known to be closed: the reload button tries it again.
++  const bool closed = article.blocked && !requestedByUser;
++  articleLoading = !article.complete && !closed && paper.startArticle(article);
+   const bool loading = articleLoading;
+   showText(article, article.complete       ? ""
+                     : loading              ? tr(STR_NEWS_LOADING_ARTICLE)
++                    : closed               ? tr(STR_NEWS_CLOSED)
+                     : article.link.empty() ? tr(STR_NEWS_EXCERPT_ONLY)
+                                            : statusText());
+   requestUpdate();
+@@ -211,11 +228,52 @@ void NewspaperActivity::closeArticle() {
+   requestUpdate();
+ }
+ 
++// As wide as its name, with the same space around all names.
+ Rect NewspaperActivity::tabRect(const int index) const {
+   const Rect header = TouchHeaderBackButton::standardHeaderRect(renderer);
+   const Rect content = InfoPage::contentRect(renderer);
+-  const int left = content.width * index / tabCount();
+-  return Rect{content.x + left, header.y + header.height, content.width * (index + 1) / tabCount() - left, TABS_HEIGHT};
++  const auto widthOf = [this](const int tabIndex) {
++    return renderer.getTextWidth(SMALL_FONT_ID, tabName(tabIndex), EpdFontFamily::BOLD);
++  };
++  int names = 0;
++  int before = 0;
++  for (int i = 0; i < tabCount(); ++i) {
++    names += widthOf(i);
++    if (i < index) before += widthOf(i);
++  }
++  const int space = std::max(0, content.width - names);
++  const int left = before + space * index / tabCount();
++  const int right = before + widthOf(index) + space * (index + 1) / tabCount();
++  return Rect{content.x + left, header.y + header.height, right - left, TABS_HEIGHT};
++}
++
++const char* NewspaperActivity::tabName(const int index) const {
++  return index == 0 ? tr(STR_NEWS_FRONT) : paper.sections()[index - 1].name.c_str();
++}
++
++int NewspaperActivity::frontSections() const {
++  const auto& sections = paper.sections();
++  return static_cast<int>(std::count_if(sections.begin(), sections.end(), [this](const Newspaper::Section& section) {
++    return paper.isOnFront(section.name);
++  }));
++}
++
++// In the footer of the front page.
++Rect NewspaperActivity::morningRect() const {
++  const Rect body = bodyRect();
++  const int top = body.y + body.height - InfoPage::FOOTER_HEIGHT - 6;
++  return Rect{body.x + body.width / 2, top, renderer.getScreenWidth() - body.x - body.width / 2,
++              renderer.getScreenHeight() - top};
++}
++
++void NewspaperActivity::openMorning() {
++  paper.stop();
++  startActivityForResult(std::make_unique<MorningActivity>(renderer, mappedInput), [this](const ActivityResult&) {
++    RenderLock lock(*this);
++    paper.load();
++    tab = std::clamp(tab, 0, tabCount() - 1);
++    requestUpdate();
++  });
+ }
+ 
+ Rect NewspaperActivity::bodyRect() const {
+@@ -230,14 +288,14 @@ int NewspaperActivity::listRows() const {
+ }
+ 
+ int NewspaperActivity::headlineRows() const {
+-  const int sections = std::max(1, static_cast<int>(paper.sections().size()));
++  const int sections = std::max(1, frontSections());
+   const int height = (bodyRect().height - InfoPage::FOOTER_HEIGHT) / sections;
+   return std::clamp((height - SECTION_LABEL_HEIGHT) / HEADLINE_HEIGHT, 1, MAX_HEADLINES);
+ }
+ 
+ Rect NewspaperActivity::sectionRect(const int section) const {
+   const Rect body = bodyRect();
+-  const int sections = std::max(1, static_cast<int>(paper.sections().size()));
++  const int sections = std::max(1, frontSections());
+   const int needed = SECTION_LABEL_HEIGHT + headlineRows() * HEADLINE_HEIGHT;
+   const int height = std::min((body.height - InfoPage::FOOTER_HEIGHT) / sections, needed + 2 * InfoPage::SECTION_GAP);
+   return Rect{body.x, body.y + section * height, body.width, height};
+@@ -287,6 +345,11 @@ void NewspaperActivity::handleTap(const int x, const int y) {
+   }
+   const Rect body = bodyRect();
+   if (y < body.y) return;
++  const Rect morning = morningRect();
++  if (tab == 0 && paper.hasEdition() && x >= morning.x && y >= morning.y) {
++    openMorning();
++    return;
++  }
+   if (tab > 0) {
+     const int row = (y - body.y) / ROW_HEIGHT;
+     if (row < listRows()) openArticle(tab - 1, topRow + row);
+@@ -295,7 +358,7 @@ void NewspaperActivity::handleTap(const int x, const int y) {
+   const Rect section = sectionRect(0);
+   const int index = (y - section.y) / section.height;
+   const int inside = (y - section.y) % section.height;
+-  if (index >= tabCount() - 1) return;
++  if (index >= frontSections()) return;
+   if (inside < SECTION_LABEL_HEIGHT) {
+     openTab(index + 1);
+   } else if ((inside - SECTION_LABEL_HEIGHT) / HEADLINE_HEIGHT < headlineRows()) {
+@@ -367,7 +430,7 @@ void NewspaperActivity::loop() {
+     if (!reading) {
+       refresh(true);
+     } else if (canReload()) {
+-      loadPage(*openedArticle());
++      loadPage(*openedArticle(), true);
+     }
+     return;
+   }
+@@ -416,7 +479,9 @@ void NewspaperActivity::drawTitle(const Article& article, const Rect& row, const
+   const auto style = article.read ? EpdFontFamily::REGULAR : EpdFontFamily::BOLD;
+   const int textH = renderer.getLineHeight(UI_10_FONT_ID);
+   const int smallH = renderer.getLineHeight(SMALL_FONT_ID);
+-  const auto lines = renderer.wrappedText(UI_10_FONT_ID, article.title.c_str(), row.width, 2, style);
++  const int titleWidth = row.width - (article.blocked ? LOCK_WIDTH + 12 : 0);
++  const auto lines = renderer.wrappedText(UI_10_FONT_ID, article.title.c_str(), titleWidth, 2, style);
++  if (article.blocked) drawLock(renderer, row.x + row.width - LOCK_WIDTH - 2, row.y + (row.height - LOCK_HEIGHT) / 2);
+   const int detailH = withDetail ? smallH + 2 : 0;
+   int y = row.y + (row.height - static_cast<int>(lines.size()) * textH - detailH) / 2;
+   for (const auto& line : lines) {
+@@ -427,15 +492,22 @@ void NewspaperActivity::drawTitle(const Article& article, const Rect& row, const
+     if (article.read) InfoPage::greyOut(renderer, Rect{row.x, row.y + 1, row.width, row.height - 2});
+   };
+   if (!withDetail) return finishRow();
+-  const std::string time = shortTime(article.published);
+-  const std::string detail = article.source + (time.empty() ? "" : " · " + time);
++  std::string time = shortTime(article.published);
++  if (article.link.rfind("wikipedia:", 0) == 0) {
++    // Of a day, not of an hour.
++    char date[16];
++    InfoPage::formatDate(article.published, false, date, sizeof(date));
++    time = std::string(I18N.get(InfoPage::weekdayLabel(article.published))) + " " + date;
++  }
++  const std::string detail = article.source + (time.empty() ? "" : " · " + time) +
++                             (article.blocked ? std::string(" · ") + tr(STR_NEWS_EXCERPT) : "");
+   renderer.drawText(SMALL_FONT_ID, row.x, y + 2, renderer.truncatedText(SMALL_FONT_ID, detail.c_str(), row.width).c_str());
+   finishRow();
+ }
+ 
+ void NewspaperActivity::drawFront() const {
+   const auto& sections = paper.sections();
+-  for (size_t s = 0; s < sections.size(); ++s) {
++  for (size_t s = 0; s < static_cast<size_t>(frontSections()); ++s) {
+     const Rect rect = sectionRect(static_cast<int>(s));
+     const int labelY = rect.y + (SECTION_LABEL_HEIGHT - renderer.getLineHeight(SMALL_FONT_ID)) / 2;
+     renderer.drawText(SMALL_FONT_ID, rect.x, labelY, sections[s].name.c_str(), true, EpdFontFamily::BOLD);
+@@ -470,6 +542,7 @@ void NewspaperActivity::drawSection(const Newspaper::Section& section) const {
+ void NewspaperActivity::drawStatus() const {
+   const std::string time = shortTime(paper.fetchedAt());
+   std::string right = statusText();
++  if (right.empty() && tab == 0) right = std::string(tr(STR_MORNING_LOAD)) + " ›";
+   if (right.empty() && tab > 0) {
+     const int count = static_cast<int>(paper.sections()[tab - 1].articles.size());
+     char range[32];
+@@ -514,7 +587,7 @@ void NewspaperActivity::render(RenderLock&&) {
+     const Rect rect = tabRect(i);
+     InfoPage::drawCentered(renderer, SMALL_FONT_ID, rect.x, rect.width,
+                            rect.y + (rect.height - renderer.getLineHeight(SMALL_FONT_ID)) / 2,
+-                           i == 0 ? tr(STR_NEWS_FRONT) : paper.sections()[i - 1].name.c_str(), tab == i);
++                           tabName(i), tab == i);
+     if (tab == i) renderer.fillRect(rect.x, rect.y + rect.height - 3, rect.width, 3);
+   }
+   const Rect content = InfoPage::contentRect(renderer);
+diff --git a/src/activities/util/NewspaperActivity.h b/src/activities/util/NewspaperActivity.h
+index 684864632..478f958e4 100644
+--- a/src/activities/util/NewspaperActivity.h
++++ b/src/activities/util/NewspaperActivity.h
+@@ -34,7 +34,7 @@ class NewspaperActivity final : public Activity {
+   void closeArticle();
+   bool canReload() const;
+   // Loads the page of the opened article, or says why not.
+-  void loadPage(const Article& article);
++  void loadPage(const Article& article, bool requestedByUser);
+   // Title, source, time and text, without a remark on loading.
+   static std::string composeText(const Article& article);
+   static SavedArticles::Entry savedEntry(const Article& article);
+@@ -46,10 +46,14 @@ class NewspaperActivity final : public Activity {
+ 
+   int tabCount() const { return 1 + static_cast<int>(paper.sections().size()); }
+   Rect tabRect(int index) const;
++  const char* tabName(int index) const;
+   Rect bodyRect() const;
+   int listRows() const;
+   // Front page: every section gets the same height.
+   Rect sectionRect(int section) const;
++  int frontSections() const;
++  Rect morningRect() const;
++  void openMorning();
+   int headlineRows() const;
+ 
+   void drawFront() const;
+diff --git a/src/activities/util/SavedArticlesActivity.cpp b/src/activities/util/SavedArticlesActivity.cpp
+index d3234b38c..d8f08b8f7 100644
+--- a/src/activities/util/SavedArticlesActivity.cpp
++++ b/src/activities/util/SavedArticlesActivity.cpp
+@@ -7,12 +7,15 @@
+ #include <cstdio>
+ 
+ #include "MappedInputManager.h"
++#include "KeyboardEntryActivity.h"
+ #include "activities/settings/FontDownloadActivity.h"
+ #include "components/InfoPage.h"
+ #include "components/TouchHeaderBackButton.h"
+ #include "components/icons/listIcons.h"
+ #include "components/icons/markIcons.h"
++#include "components/icons/libraryIcons.h"
+ #include "fontIds.h"
++#include "util/TextSearch.h"
+ 
+ namespace {
+ constexpr int ROW_HEIGHT = 78;
+@@ -21,7 +24,7 @@ constexpr int ROW_HEIGHT = 78;
+ void SavedArticlesActivity::onEnter() {
+   Activity::onEnter();
+   saved.load();
+-  requestUpdate();
++  filter("");
+ }
+ 
+ void SavedArticlesActivity::onExit() {
+@@ -30,15 +33,51 @@ void SavedArticlesActivity::onExit() {
+   Activity::onExit();
+ }
+ 
++void SavedArticlesActivity::filter(const std::string& text) {
++  std::vector<size_t> found;
++  const std::string wanted = TextSearch::lower(text);
++  const auto& list = saved.entries();
++  for (size_t i = 0; i < list.size(); ++i) {
++    const auto& entry = list[i];
++    if (wanted.empty() || TextSearch::lower(entry.title + "\n" + entry.source).find(wanted) != std::string::npos ||
++        TextSearch::lower(SavedArticles::read(entry.key)).find(wanted) != std::string::npos) {
++      found.push_back(i);
++    }
++  }
++  {
++    RenderLock lock(*this);
++    term = text;
++    shown = std::move(found);
++    topRow = 0;
++  }
++  requestUpdate();
++}
++
++void SavedArticlesActivity::askForTerm() {
++  startActivityForResult(
++      std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_SAVED_ARTICLES_SEARCH), term, 60,
++                                              InputType::Text),
++      [this](const ActivityResult& result) {
++        if (result.isCancelled) {
++          requestUpdate();
++          return;
++        }
++        std::string entered = std::get<KeyboardResult>(result.data).text;
++        entered.erase(0, std::min(entered.find_first_not_of(' '), entered.size()));
++        while (!entered.empty() && entered.back() == ' ') entered.pop_back();
++        filter(entered);
++      });
++}
++
+ int SavedArticlesActivity::rows() const {
+   return std::max(1, (InfoPage::contentRect(renderer).height - InfoPage::FOOTER_HEIGHT) / ROW_HEIGHT);
+ }
+ 
+ void SavedArticlesActivity::open(const int index) {
+-  if (index < 0 || index >= static_cast<int>(saved.entries().size())) return;
++  if (index < 0 || index >= static_cast<int>(shown.size())) return;
+   {
+     RenderLock lock(*this);
+-    opened = saved.entries()[static_cast<size_t>(index)];
++    opened = saved.entries()[shown[static_cast<size_t>(index)]];
+     pager.open(SavedArticles::read(opened.key), InfoPage::contentRect(renderer).y);
+     reading = true;
+   }
+@@ -50,11 +89,12 @@ void SavedArticlesActivity::close() {
+     RenderLock lock(*this);
+     reading = false;
+     pager.clear();
+-    const int count = static_cast<int>(saved.entries().size());
+-    while (topRow > 0 && topRow >= count) topRow -= rows();
+-    topRow = std::max(0, topRow);
+   }
+-  requestUpdate();
++  // The opened article may have left the list.
++  const int before = topRow;
++  filter(term);
++  const int count = static_cast<int>(shown.size());
++  topRow = count == 0 ? 0 : std::min(before, (count - 1) / rows() * rows());
+ }
+ 
+ void SavedArticlesActivity::scrollPage(const int direction) {
+@@ -64,7 +104,7 @@ void SavedArticlesActivity::scrollPage(const int direction) {
+     return;
+   }
+   const int target = topRow + direction * rows();
+-  if (target < 0 || target >= static_cast<int>(saved.entries().size())) return;
++  if (target < 0 || target >= static_cast<int>(shown.size())) return;
+   topRow = target;
+   requestUpdate();
+ }
+@@ -91,6 +131,8 @@ void SavedArticlesActivity::loop() {
+       mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+     if (reading) {
+       close();
++    } else if (!term.empty()) {
++      filter("");
+     } else {
+       finish();
+     }
+@@ -105,6 +147,11 @@ void SavedArticlesActivity::loop() {
+     requestUpdate();
+     return;
+   }
++  const Rect search = TouchHeaderBackButton::trailingTouchRect(header);
++  if (!reading && !saved.entries().empty() && mappedInput.wasTapInRect(search.x, search.y, search.width, search.height)) {
++    askForTerm();
++    return;
++  }
+   int x = 0;
+   int y = 0;
+   const auto swipe = mappedInput.wasSwipe();
+@@ -143,11 +190,13 @@ void SavedArticlesActivity::render(RenderLock&&) {
+     renderer.displayBuffer();
+     return;
+   }
+-  TouchHeaderBackButton::drawCentered(renderer, header, tr(STR_SAVED_ARTICLES));
++  TouchHeaderBackButton::drawCentered(renderer, header,
++                                      term.empty() ? tr(STR_SAVED_ARTICLES) : ("„" + term + "“").c_str());
++  if (!saved.entries().empty()) TouchHeaderBackButton::drawTrailingIcon(renderer, header, icon_search_32);
+   const auto& list = saved.entries();
+-  const int count = static_cast<int>(list.size());
++  const int count = static_cast<int>(shown.size());
+   if (count == 0) {
+-    InfoPage::drawMessage(renderer, tr(STR_SAVED_ARTICLES_EMPTY));
++    InfoPage::drawMessage(renderer, term.empty() ? tr(STR_SAVED_ARTICLES_EMPTY) : tr(STR_SAVED_ARTICLES_NONE));
+     renderer.displayBuffer();
+     return;
+   }
+@@ -156,7 +205,7 @@ void SavedArticlesActivity::render(RenderLock&&) {
+   const int smallH = renderer.getLineHeight(SMALL_FONT_ID);
+   const int last = std::min(topRow + rows(), count);
+   for (int i = topRow; i < last; ++i) {
+-    const auto& entry = list[static_cast<size_t>(i)];
++    const auto& entry = list[shown[static_cast<size_t>(i)]];
+     const int rowY = content.y + (i - topRow) * ROW_HEIGHT;
+     if (i > topRow) InfoPage::drawDottedRow(renderer, content.x, rowY, content.width);
+     const auto lines =
+diff --git a/src/activities/util/SavedArticlesActivity.h b/src/activities/util/SavedArticlesActivity.h
+index b40d24e69..0c117c6d1 100644
+--- a/src/activities/util/SavedArticlesActivity.h
++++ b/src/activities/util/SavedArticlesActivity.h
+@@ -22,10 +22,15 @@ class SavedArticlesActivity final : public Activity {
+   void open(int index);
+   void close();
+   void scrollPage(int direction);
++  void askForTerm();
++  // Lists what holds the term in its title, source or text; all without one.
++  void filter(const std::string& text);
+ 
+   SavedArticles saved;
+   TextPager pager;
+   ArticlePanel panel{renderer, pager};
++  std::string term;
++  std::vector<size_t> shown;  // Indexes into the saved articles
+   int topRow = 0;
+   bool reading = false;
+   SavedArticles::Entry opened;  // Stays here when its mark is removed, so that it can be set again
+diff --git a/src/activities/util/WikipediaActivity.cpp b/src/activities/util/WikipediaActivity.cpp
+index d5a97ab79..d1c6f78cf 100644
+--- a/src/activities/util/WikipediaActivity.cpp
++++ b/src/activities/util/WikipediaActivity.cpp
+@@ -25,15 +25,13 @@
+ #include "components/icons/libraryIcons.h"
+ #include "components/icons/listIcons.h"
+ #include "fontIds.h"
+-#include "network/HttpDownloader.h"
+ #include "network/WifiUtils.h"
++#include "network/WikipediaApi.h"
+ #include "util/ArticleStyle.h"
+ #include "util/TextMarks.h"
+ 
+ namespace {
+ constexpr size_t MAX_SEARCH_BYTES = 32 * 1024;
+-// Longer articles are cut here instead of failing; that is still a small book.
+-constexpr size_t MAX_ARTICLE_BYTES = 384 * 1024;
+ constexpr int SIDE_MARGIN = 20;
+ constexpr int HIT_HEIGHT = 76;
+ constexpr char RECENT_PATH[] = "/.crosspoint/wikipedia.txt";
+@@ -42,190 +40,6 @@ constexpr size_t MAX_RECENT_BYTES = 2 * 1024;
+ constexpr int RECENT_HEIGHTS[] = {44, 54, 66};
+ constexpr int RECENT_FONTS[] = {SMALL_FONT_ID, UI_10_FONT_ID, UI_12_FONT_ID};
+ 
+-std::string apiUrl(const std::string& query) {
+-  const char* language = std::strcmp(I18N.getCode(), "EN") == 0 ? "en" : "de";
+-  return std::string("https://") + language + ".wikipedia.org/w/api.php?format=json&formatversion=2&action=query" +
+-         query;
+-}
+-
+-std::string encodeQuery(const std::string& value) {
+-  std::string out;
+-  char hex[4];
+-  for (const char raw : value) {
+-    const auto c = static_cast<unsigned char>(raw);
+-    if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
+-      out += raw;
+-    } else {
+-      snprintf(hex, sizeof(hex), "%%%02X", c);
+-      out += hex;
+-    }
+-  }
+-  return out;
+-}
+-
+-// Loads at most maxBytes. A longer response is cut off and still returned.
+-bool fetch(const std::string& url, const size_t maxBytes, std::string& body) {
+-  body.clear();
+-  // Wikimedia asks API clients to identify themselves.
+-  const std::vector<HttpDownloader::Header> headers = {
+-      {"Api-User-Agent", "InkQuest/1 (e-reader firmware based on https://github.com/uxjulia/CrossInk)"}};
+-  HttpDownloader::DownloadOptions options;
+-  options.transport = HttpDownloader::Transport::WOLFSSL;
+-  options.headers = &headers;
+-  bool full = false;
+-  const auto result = HttpDownloader::streamUrl(
+-      url,
+-      [&](const uint8_t* data, const size_t length) {
+-        body.append(reinterpret_cast<const char*>(data), std::min(length, maxBytes - body.size()));
+-        full = body.size() >= maxBytes;
+-        return !full;
+-      },
+-      nullptr, "", "", options);
+-  if (result == HttpDownloader::OK || full) return true;
+-  LOG_ERR("WIKI", "Request failed: %d", static_cast<int>(result));
+-  return false;
+-}
+-
+-void appendUtf8(std::string& out, const uint32_t cp) {
+-  if (cp < 0x80) {
+-    out += static_cast<char>(cp);
+-  } else if (cp < 0x800) {
+-    out += static_cast<char>(0xC0 | (cp >> 6));
+-    out += static_cast<char>(0x80 | (cp & 0x3F));
+-  } else if (cp < 0x10000) {
+-    out += static_cast<char>(0xE0 | (cp >> 12));
+-    out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+-    out += static_cast<char>(0x80 | (cp & 0x3F));
+-  } else {
+-    out += static_cast<char>(0xF0 | (cp >> 18));
+-    out += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+-    out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+-    out += static_cast<char>(0x80 | (cp & 0x3F));
+-  }
+-}
+-
+-// Reads the article text straight from the JSON response. A JSON parser would
+-// need a second copy in memory and could not read a response that was cut off.
+-std::string extractText(const std::string& json) {
+-  static constexpr char KEY[] = "\"extract\":\"";
+-  size_t at = json.find(KEY);
+-  std::string out;
+-  if (at == std::string::npos) return out;
+-  at += sizeof(KEY) - 1;
+-  out.reserve(json.size() - at);
+-  const auto unicode = [&json](const size_t from, uint32_t& value) {
+-    if (from + 4 > json.size()) return false;
+-    value = static_cast<uint32_t>(std::strtoul(json.substr(from, 4).c_str(), nullptr, 16));
+-    return true;
+-  };
+-  while (at < json.size() && json[at] != '"') {
+-    if (json[at] != '\\') {
+-      out += json[at++];
+-      continue;
+-    }
+-    if (at + 1 >= json.size()) break;
+-    const char kind = json[at + 1];
+-    at += 2;
+-    if (kind == 'n') {
+-      out += '\n';
+-    } else if (kind == 'u') {
+-      uint32_t cp = 0;
+-      if (!unicode(at, cp)) break;
+-      at += 4;
+-      uint32_t low = 0;
+-      if (cp >= 0xD800 && cp < 0xDC00 && json.compare(at, 2, "\\u") == 0 && unicode(at + 2, low)) {
+-        cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
+-        at += 6;
+-      }
+-      appendUtf8(out, cp);
+-    } else if (kind == '"' || kind == '\\' || kind == '/') {
+-      out += kind;
+-    } else {
+-      out += ' ';
+-    }
+-  }
+-  return out;
+-}
+-
+-// Lists of references and links say nothing without the web page around them.
+-bool isAppendix(const std::string& title) {
+-  static constexpr const char* TITLES[] = {"Einzelnachweise", "Weblinks",       "Literatur",   "Siehe auch", "Anmerkungen",
+-                                           "References",      "External links", "Further reading", "See also",   "Notes"};
+-  return std::any_of(std::begin(TITLES), std::end(TITLES), [&](const char* entry) { return title == entry; });
+-}
+-
+-void replaceAll(std::string& text, const char* from, const char* to) {
+-  const size_t length = std::strlen(from);
+-  const size_t replacement = std::strlen(to);
+-  for (size_t at = text.find(from); at != std::string::npos; at = text.find(from, at + replacement)) {
+-    text.replace(at, length, to);
+-  }
+-}
+-
+-// TeX source that the plain-text export leaves behind for formulas.
+-void removeFormulas(std::string& line) {
+-  for (size_t at = line.find("{\\displaystyle"); at != std::string::npos; at = line.find("{\\displaystyle", at)) {
+-    int depth = 0;
+-    size_t end = at;
+-    for (; end < line.size(); ++end) {
+-      if (line[end] == '{') ++depth;
+-      if (line[end] == '}' && --depth == 0) break;
+-    }
+-    line.erase(at, end - at + 1);
+-  }
+-}
+-
+-// Phonetic transcriptions use letters the interface fonts do not have.
+-void removePhonetics(std::string& line) {
+-  for (size_t at = line.find('['); at != std::string::npos; at = line.find('[', at)) {
+-    const size_t end = line.find(']', at);
+-    if (end == std::string::npos) return;
+-    const bool phonetic = std::any_of(line.begin() + at, line.begin() + end, [](const char c) {
+-      const auto byte = static_cast<unsigned char>(c);
+-      return byte >= 0xC9 && byte <= 0xCD;
+-    });
+-    if (phonetic) {
+-      line.erase(at, end - at + 1);
+-    } else {
+-      at = end;
+-    }
+-  }
+-  replaceAll(line, "()", "");
+-}
+-
+-// Keeps one line per paragraph, without empty lines, appendices and leftovers.
+-std::string cleanArticle(const char* raw) {
+-  std::string out;
+-  out.reserve(std::strlen(raw));
+-  bool skipping = false;
+-  while (*raw) {
+-    const char* end = std::strchr(raw, '\n');
+-    std::string line = end ? std::string(raw, end - raw) : std::string(raw);
+-    raw = end ? end + 1 : raw + line.size();
+-    replaceAll(line, "\xC2\xA0", " ");
+-    replaceAll(line, "\xE2\x80\xAF", " ");
+-    replaceAll(line, "\xE2\x80\x89", " ");
+-    replaceAll(line, "\xE2\x80\x8B", "");
+-    replaceAll(line, "\xC2\xAD", "");
+-    const size_t first = line.find_first_not_of(" \t\r");
+-    if (first == std::string::npos) continue;
+-    line = line.substr(first, line.find_last_not_of(" \t\r") - first + 1);
+-    const int level = TextPager::headingLevel(line);
+-    if (level == 2) skipping = isAppendix(TextPager::headingText(line, level));
+-    if (skipping) continue;
+-    if (level == 0) {
+-      removeFormulas(line);
+-      removePhonetics(line);
+-      while (line.find("  ") != std::string::npos) replaceAll(line, "  ", " ");
+-      // Formula fragments are spread over lines of single characters.
+-      if (line.size() < 3) continue;
+-    }
+-    out += line;
+-    out += '\n';
+-  }
+-  return out;
+-}
+-
+ }  // namespace
+ 
+ void WikipediaActivity::onEnter() {
+@@ -350,8 +164,8 @@ void WikipediaActivity::showMessage(const StrId message) {
+ void WikipediaActivity::runSearch() {
+   std::string body;
+   JsonDocument doc;
+-  if (!fetch(apiUrl("&generator=search&prop=description&gsrlimit=" + std::to_string(MAX_HITS) +
+-                      "&gsrsearch=" + encodeQuery(term)),
++  if (!wikipedia::fetch(wikipedia::apiUrl("&generator=search&prop=description&gsrlimit=" + std::to_string(MAX_HITS) +
++                      "&gsrsearch=" + wikipedia::encodeQuery(term)),
+              MAX_SEARCH_BYTES, body) ||
+       deserializeJson(doc, body)) {
+     rememberTerm();  // Worth another try later
+@@ -386,16 +200,9 @@ void WikipediaActivity::runSearch() {
+ 
+ void WikipediaActivity::loadArticle() {
+   std::string text;
+-  {
+-    std::string body;
+-    if (!fetch(apiUrl("&prop=extracts&explaintext=1&exsectionformat=wiki&pageids=" +
+-                      std::to_string(static_cast<long long>(hits[selected].pageId))),
+-               MAX_ARTICLE_BYTES, body)) {
+-      return showMessage(StrId::STR_WIKI_FAILED);
+-    }
+-    text = extractText(body);
++  if (!wikipedia::loadArticle("&pageids=" + std::to_string(static_cast<long long>(hits[selected].pageId)), text)) {
++    return showMessage(StrId::STR_WIKI_FAILED);
+   }
+-  text = cleanArticle(text.c_str());
+   if (text.empty()) return showMessage(StrId::STR_WIKI_NO_RESULTS);
+   disconnect();  // Reading needs no connection
+   std::string detail = hits[selected].description;
+diff --git a/src/components/NextMatch.cpp b/src/components/NextMatch.cpp
+new file mode 100644
+index 000000000..9ebb1f9ab
+--- /dev/null
++++ b/src/components/NextMatch.cpp
+@@ -0,0 +1,30 @@
++#include "NextMatch.h"
++
++#include <I18n.h>
++
++#include "InfoPage.h"
++#include "network/TeamSchedule.h"
++
++void describeNextMatch(std::string& teams, std::string& time, const bool lasting) {
++  TeamSchedule schedule;
++  schedule.load(false);
++  const size_t next = schedule.nextIndex();
++  const int64_t now = TeamSchedule::localNow();
++  if (now == 0 || next >= schedule.matches().size()) return;
++  const auto& match = schedule.matches()[next];
++  const char* code = TeamSchedule::codeOf(match.opponentId);
++  const std::string own = TeamSchedule::codeOf(TeamSchedule::TEAM_ID);
++  const std::string other = code ? code : match.opponent;
++  teams = match.home ? own + " – " + other : other + " – " + own;
++  if (match.start <= now && !lasting) {
++    time = tr(STR_TEAM_RUNNING);
++    return;
++  }
++  char clock[12];
++  char date[16];
++  InfoPage::formatTime(match.start, clock, sizeof(clock));
++  InfoPage::formatDate(match.start, false, date, sizeof(date));
++  time = (match.start / 86400 == now / 86400 && !lasting ? std::string(tr(STR_STATS_TODAY_LBL))
++                                             : std::string(I18N.get(InfoPage::weekdayLabel(match.start))) + " " + date) +
++         " · " + clock;
++}
+diff --git a/src/components/NextMatch.h b/src/components/NextMatch.h
+new file mode 100644
+index 000000000..8b153726f
+--- /dev/null
++++ b/src/components/NextMatch.h
+@@ -0,0 +1,7 @@
++#pragma once
++
++#include <string>
++
++// "SGE – S04" and "Sa 09.01. · 15:30" from the saved fixtures; empty without one.
++// lasting avoids "today" and "running", for a picture that stays on the screen.
++void describeNextMatch(std::string& teams, std::string& time, bool lasting = false);
+diff --git a/src/network/ArticleReader.cpp b/src/network/ArticleReader.cpp
+index 9c68c4163..a2e83fe4f 100644
+--- a/src/network/ArticleReader.cpp
++++ b/src/network/ArticleReader.cpp
+@@ -11,6 +11,7 @@
+ #include "FeedReader.h"
+ #include "PageRequest.h"
+ #include "util/TextMarks.h"
++#include "util/TextSearch.h"
+ 
+ namespace {
+ constexpr size_t MAX_PENDING_BYTES = 512 * 1024;
+@@ -103,6 +104,15 @@ bool isSidePart(const std::string& source) {
+   return false;
+ }
+ 
++// "Accept advertising or pay": the reader cannot do either, and the question is the site's to ask.
++bool isWall(const std::string& line) {
++  static constexpr const char* STARTS[] = {"weiter mit werbung", "mit werbung weiterlesen", "mit werbung lesen",
++                                           "weiterlesen mit werbung", "kostenlos mit werbung", "mit werbung und cookies",
++                                           "mit werbung und tracking"};
++  const std::string text = TextSearch::lower(line);
++  return std::any_of(std::begin(STARTS), std::end(STARTS), [&](const char* start) { return text.rfind(start, 0) == 0; });
++}
++
+ bool isSideNote(const std::string& line) {
+   static constexpr const char* STARTS[] = {"Bild:", "Foto:", "©", "Lesen Sie auch", "Lesen Sie hier", "Mehr zum Thema",
+                                            "Exklusiv für",
+@@ -125,7 +135,7 @@ ArticleReader::Result ArticleReader::load(const std::string& url) {
+     PageRequest page;
+     const bool loaded = page.get(url, [&reader](const char* data, const size_t length) {
+       reader.add(data, length);
+-      return !reader.paid;
++      return !reader.paid && !reader.wall;
+     });
+     result.text = reader.finish();
+     result.status = page.status();
+@@ -133,6 +143,8 @@ ArticleReader::Result ArticleReader::load(const std::string& url) {
+     result.reason = page.reason();
+     if (reader.paid) {
+       result.outcome = Outcome::Paid;
++    } else if (reader.wall) {
++      result.outcome = Outcome::Wall;
+     } else if (loaded) {
+       result.outcome = result.text.empty() ? Outcome::NoText : Outcome::Complete;
+     } else {
+@@ -299,6 +311,7 @@ void ArticleReader::endBlock() {
+     }
+   }
+   plain = feed::tidyLine(plain);
++  if (isWall(plain)) wall = true;
+   if (plain.empty() || isSideNote(plain)) return;
+   if (ended == Kind::Loose && plain.size() < RUNNING_TEXT) return;  // Labels and buttons
+   const int container = open.back().container;
+@@ -310,7 +323,7 @@ void ArticleReader::endBlock() {
+ 
+ std::string ArticleReader::finish() {
+   endBlock();
+-  if (paid) return "";
++  if (paid || wall) return "";
+   std::string out = compose(false);
+   // The names of its frames may be misleading.
+   if (out.empty()) out = compose(true);
+diff --git a/src/network/ArticleReader.h b/src/network/ArticleReader.h
+index cbf650320..38cc51820 100644
+--- a/src/network/ArticleReader.h
++++ b/src/network/ArticleReader.h
+@@ -9,7 +9,7 @@
+ // pictures and link lists. Lines are as in feed::Item::text.
+ class ArticleReader {
+  public:
+-  enum class Outcome : uint8_t { Complete, Paid, NoText, Refused, Failed };
++  enum class Outcome : uint8_t { Complete, Paid, Wall, NoText, Refused, Failed };
+   struct Result {
+     Outcome outcome = Outcome::Failed;
+     int status = 0;    // Of the web server, when it refused
+@@ -65,4 +65,5 @@ class ArticleReader {
+   bool afterBreak = false;
+   std::string described;  // The article as the page describes it for search engines
+   bool paid = false;
++  bool wall = false;  // The site asks to accept advertising or to subscribe
+ };
+diff --git a/src/network/FeedReader.cpp b/src/network/FeedReader.cpp
+index a074331c0..9aaac5068 100644
+--- a/src/network/FeedReader.cpp
++++ b/src/network/FeedReader.cpp
+@@ -322,7 +322,7 @@ std::string toUtf8(std::string text) {
+   return out;
+ }
+ 
+-bool read(const std::string& url, const std::function<bool(Item&&)>& onItem) {
++bool read(const std::string& url, const std::function<bool(Item&&)>& onItem, const bool withHtml) {
+   std::string buffer;
+   size_t items = 0;
+   bool stopped = false;
+@@ -359,7 +359,10 @@ bool read(const std::string& url, const std::function<bool(Item&&)>& onItem) {
+               if (item.published == 0) item.published = parseDate(element(raw, field));
+             }
+             for (const char* field : {"content:encoded", "content", "description", "summary"}) {
+-              if (item.text.empty()) item.text = htmlToText(element(raw, field));
++              if (!item.text.empty()) continue;
++              std::string html = element(raw, field);
++              item.text = htmlToText(html);
++              if (withHtml) item.html = std::move(html);
+             }
+             dropFeedNote(item.text);
+             if (!item.title.empty()) {
+diff --git a/src/network/FeedReader.h b/src/network/FeedReader.h
+index d252e8371..0e16b8942 100644
+--- a/src/network/FeedReader.h
++++ b/src/network/FeedReader.h
+@@ -13,11 +13,12 @@ struct Item {
+   std::string link;
+   int64_t published = 0;  // Local seconds
+   std::string text;       // One paragraph per line, "=== Title ===" for headings
++  std::string html;       // Only when asked for
+ };
+ 
+ // Passes on one article after the other until onItem returns false. The
+ // request blocks. False when there was no article at all.
+-bool read(const std::string& url, const std::function<bool(Item&&)>& onItem);
++bool read(const std::string& url, const std::function<bool(Item&&)>& onItem, bool withHtml = false);
+ 
+ std::string htmlToText(const std::string& html);
+ // Appends the entity that starts at text[at] and returns the position behind it.
+diff --git a/src/network/NewsFeed.cpp b/src/network/NewsFeed.cpp
+index 1b602e6f4..467a17ba1 100644
+--- a/src/network/NewsFeed.cpp
++++ b/src/network/NewsFeed.cpp
+@@ -1,18 +1,62 @@
+ #include "NewsFeed.h"
+ 
+-#include <Arduino.h>
++#include <ArduinoJson.h>
++#include <HalStorage.h>
++#include <Logging.h>
+ 
+ #include <algorithm>
+ 
+ #include "FeedReader.h"
++#include "TeamSchedule.h"
+ 
+ namespace {
+ constexpr char FEED_URL[] = "https://www.sge4ever.de/feed/";
+ constexpr size_t MAX_ARTICLES = 40;
+-constexpr uint32_t OLD_MS = 30 * 60 * 1000;
++constexpr int64_t OLD_SECONDS = 30 * 60;
++constexpr char PATH[] = "/.crosspoint/sge_news.json";
++constexpr size_t MAX_FILE_BYTES = 1024 * 1024;
+ }  // namespace
+ 
+-bool NewsFeed::isOld() const { return list.empty() || millis() - loadedAt >= OLD_MS; }
++void NewsFeed::load() {
++  if (!list.empty() || !Storage.exists(PATH)) return;
++  std::string raw;
++  JsonDocument doc;
++  if (!Storage.readFileToString("NEWS", PATH, MAX_FILE_BYTES, raw) || deserializeJson(doc, raw)) return;
++  loadedAt = doc["at"] | static_cast<int64_t>(0);
++  for (const JsonObjectConst item : doc["articles"].as<JsonArrayConst>()) {
++    Article article;
++    article.title = item["t"] | "";
++    article.author = item["a"] | "";
++    article.link = item["l"] | "";
++    article.published = item["p"] | static_cast<int64_t>(0);
++    article.text = item["x"] | "";
++    list.push_back(std::move(article));
++  }
++  lastPage = list.empty() ? 0 : 1;
++}
++
++void NewsFeed::save() const {
++  JsonDocument doc;
++  doc["at"] = loadedAt;
++  const auto articles = doc["articles"].to<JsonArray>();
++  for (const auto& article : list) {
++    const auto item = articles.add<JsonObject>();
++    item["t"] = article.title;
++    item["a"] = article.author;
++    item["l"] = article.link;
++    item["p"] = article.published;
++    item["x"] = article.text;
++  }
++  String out;
++  serializeJson(doc, out);
++  Storage.mkdir("/.crosspoint");
++  if (!Storage.writeFile(PATH, out)) LOG_ERR("NEWS", "Cannot save %s", PATH);
++}
++
++bool NewsFeed::isOld() const {
++  const int64_t now = TeamSchedule::localNow();
++  return list.empty() || now < loadedAt || now - loadedAt >= OLD_SECONDS;
++}
+ 
+ bool NewsFeed::start(const bool older) {
+   if (active || (older && !canLoadOlder())) return false;
+@@ -54,7 +98,8 @@ void NewsFeed::finishLoading() {
+     }
+     lastPage = requestedPage;
+     reachedEnd = list.size() == before || list.size() >= MAX_ARTICLES;
+-    loadedAt = millis();
++    loadedAt = TeamSchedule::localNow();
++    if (requestedPage == 1) save();
+   }
+   stop();
+ }
+diff --git a/src/network/NewsFeed.h b/src/network/NewsFeed.h
+index fa725486c..9b1197977 100644
+--- a/src/network/NewsFeed.h
++++ b/src/network/NewsFeed.h
+@@ -7,14 +7,15 @@
+ #include "FeedReader.h"
+ #include "QuietWifi.h"
+ 
+-// Articles of sge4ever.de from the feed the site offers for reading apps. They
+-// stay in memory while the page is open; nothing is written to the SD card.
++// Articles of sge4ever.de from the feed the site offers for reading apps. The
++// newest ones stay on the SD card, to be read without Wi-Fi.
+ class NewsFeed {
+  public:
+   enum class Problem : uint8_t { None, NoNetwork, NoConnection, NoData };
+ 
+   using Article = feed::Item;
+ 
++  void load();
+   const std::vector<Article>& articles() const { return list; }
+   Problem problem() const { return lastProblem; }
+   bool busy() const { return active; }
+@@ -32,6 +33,7 @@ class NewsFeed {
+ 
+  private:
+   bool fetch(int page);
++  void save() const;
+ 
+   std::vector<Article> list;
+   std::vector<Article> loaded;
+@@ -40,7 +42,7 @@ class NewsFeed {
+   bool reachedEnd = false;
+   bool active = false;
+   bool done = false;
+-  uint32_t loadedAt = 0;
++  int64_t loadedAt = 0;  // Local seconds
+   Problem lastProblem = Problem::None;
+   QuietWifi wifi;
+ };
+diff --git a/src/network/Newspaper.cpp b/src/network/Newspaper.cpp
+index 5ee678aa4..6587b90f9 100644
+--- a/src/network/Newspaper.cpp
++++ b/src/network/Newspaper.cpp
+@@ -2,12 +2,16 @@
+ 
+ #include <ArduinoJson.h>
+ #include <HalStorage.h>
++#include <I18n.h>
+ #include <Logging.h>
+ 
+ #include <algorithm>
+ 
+ #include "FeedReader.h"
+ #include "TeamSchedule.h"
++#include "WikipediaApi.h"
++#include "util/TextMarks.h"
++#include "util/TextSearch.h"
+ 
+ namespace {
+ constexpr char SOURCES_DIRECTORY[] = "/InkQuest";
+@@ -17,10 +21,15 @@ constexpr size_t MAX_SOURCES_BYTES = 8 * 1024;
+ constexpr size_t MAX_EDITION_BYTES = 3 * 1024 * 1024;
+ constexpr size_t MAX_SAVED_TEXT = 48 * 1024;
+ constexpr size_t MAX_SOURCES = 8;
++constexpr size_t MAX_SITES = 20;
+ constexpr size_t SECTION_ARTICLES = 15;
+ constexpr size_t WHOLE_TEXT = 1500;  // A feed with texts this long has the articles and not only excerpts
++constexpr size_t FEATURED_ARTICLES = 7;
++constexpr char WIKIPEDIA[] = "wikipedia:";  // Instead of a web address
+ constexpr int64_t MAX_AGE = 48 * 3600;
+ constexpr int64_t EDITION_OLD = 3 * 3600;
++// Of the list that came with earlier versions. Unchanged, it is replaced by the new one.
++constexpr uint32_t FORMER_SOURCES = 0xB964977BU;
+ constexpr char DEFAULT_SOURCES[] =
+     "\xEF\xBB\xBF# Quellen der Zeitung auf dem InkQuest\r\n"
+     "#\r\n"
+@@ -29,11 +38,13 @@ constexpr char DEFAULT_SOURCES[] =
+     "# Zeilen mit # am Anfang werden übersprungen.\r\n"
+     "# Datei gelöscht? Dann legt der Reader sie wieder so an.\r\n"
+     "\r\n"
+-    "Welt     | tagesschau     | https://www.tagesschau.de/index~rss2.xml\r\n"
+-    "Welt     | Deutsche Welle | https://rss.dw.com/xml/rss-de-top\r\n"
+-    "Sport    | kicker         | https://newsfeed.kicker.de/news/bundesliga\r\n"
+-    "Finanzen | tagesschau     | https://www.tagesschau.de/wirtschaft/index~rss2.xml\r\n"
+-    "Finanzen | finanzmarktwelt | https://finanzmarktwelt.de/feed/\r\n"
++    "Deutschland | tagesschau      | https://www.tagesschau.de/inland/index~rss2.xml\r\n"
++    "Welt        | tagesschau      | https://www.tagesschau.de/ausland/index~rss2.xml\r\n"
++    "Welt        | Deutsche Welle  | https://rss.dw.com/xml/rss-de-top\r\n"
++    "Sport       | Sportschau      | https://www.sportschau.de/fussball/index~atom.xml\r\n"
++    "Sport       | Sportschau      | https://www.sportschau.de/index~atom.xml\r\n"
++    "Finanzen    | tagesschau      | https://www.tagesschau.de/wirtschaft/index~rss2.xml\r\n"
++    "Finanzen    | finanzmarktwelt | https://finanzmarktwelt.de/feed/\r\n"
+     "\r\n"
+     "# Meldungen mit diesen Wörtern in der Überschrift weglassen:\r\n"
+     "Ausblenden | Liveticker, Liveblog, Podcast, Newsletter, Gewinnspiel, Quiz\r\n";
+@@ -53,16 +64,6 @@ std::vector<std::string> split(const std::string& text, const char separator) {
+   return parts;
+ }
+ 
+-// Lower case for the German alphabet.
+-std::string lower(std::string text) {
+-  for (size_t i = 0; i < text.size(); ++i) {
+-    if (text[i] >= 'A' && text[i] <= 'Z') text[i] = static_cast<char>(text[i] + 'a' - 'A');
+-    const bool umlaut = i > 0 && text[i - 1] == '\xC3' && (text[i] == '\x84' || text[i] == '\x96' || text[i] == '\x9C');
+-    if (umlaut) text[i] = static_cast<char>(text[i] + 0x20);
+-  }
+-  return text;
+-}
+-
+ bool isLetter(const char c) {
+   return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || static_cast<unsigned char>(c) >= 0xC3;
+ }
+@@ -70,6 +71,25 @@ bool isLetter(const char c) {
+ // Without "?at_medium=rss" and the like, to recognise the same article in two feeds.
+ std::string plainLink(const std::string& link) { return link.substr(0, link.find_first_of("?#")); }
+ 
++// Host without "www.", to remember what a site allows.
++std::string hostOf(const std::string& link) {
++  const size_t scheme = link.find("://");
++  if (scheme == std::string::npos) return "";
++  std::string host = link.substr(scheme + 3, link.find_first_of("/?#:", scheme + 3) - scheme - 3);
++  return host.rfind("www.", 0) == 0 ? host.substr(4) : host;
++}
++
++// What some sites say in the feed already.
++bool looksPaid(const std::string& title, const std::string& link) {
++  static constexpr const char* LINKS[] = {"/plus/", "-plus-", "/premium/", "paid."};
++  static constexpr const char* TITLES[] = {"(S+)", "(+)", "[+]", "kicker+", "F+ "};
++  const auto in = [](const std::string& text) {
++    return [&text](const char* part) { return text.find(part) != std::string::npos; };
++  };
++  return std::any_of(std::begin(LINKS), std::end(LINKS), in(link)) ||
++         std::any_of(std::begin(TITLES), std::end(TITLES), in(title));
++}
++
+ uint32_t hashOf(const std::string& text) {
+   uint32_t hash = 2166136261u;
+   for (const char c : text) hash = (hash ^ static_cast<unsigned char>(c)) * 16777619u;
+@@ -79,7 +99,12 @@ uint32_t hashOf(const std::string& text) {
+ 
+ void Newspaper::readSources() {
+   std::string raw;
+-  if (!Storage.exists(SOURCES_PATH) || !Storage.readFileToString("NEWS", SOURCES_PATH, MAX_SOURCES_BYTES, raw)) {
++  bool usable = Storage.exists(SOURCES_PATH) && Storage.readFileToString("NEWS", SOURCES_PATH, MAX_SOURCES_BYTES, raw);
++  if (usable && hashOf(raw) == FORMER_SOURCES) {
++    Storage.remove(SOURCES_PATH);
++    usable = false;
++  }
++  if (!usable) {
+     Storage.mkdir(SOURCES_DIRECTORY);
+     if (!Storage.exists(SOURCES_PATH) && !Storage.writeFile(SOURCES_PATH, DEFAULT_SOURCES)) {
+       LOG_ERR("NEWS", "Cannot write %s", SOURCES_PATH);
+@@ -98,9 +123,9 @@ void Newspaper::readSources() {
+       const size_t bar = line.find('|');
+       if (bar == std::string::npos) continue;
+       const std::string section = trimmed(line.substr(0, bar));
+-      if (lower(section) == "ausblenden") {
++      if (TextSearch::lower(section) == "ausblenden") {
+         for (const auto& word : split(line.substr(bar + 1), ',')) {
+-          if (!word.empty()) hiddenWords.push_back(lower(word));
++          if (!word.empty()) hiddenWords.push_back(TextSearch::lower(word));
+         }
+         continue;
+       }
+@@ -117,6 +142,13 @@ void Newspaper::readSources() {
+   };
+   parse(raw);
+   if (sources.empty()) parse(DEFAULT_SOURCES);  // Nothing usable in the file
++  sources.push_back({tr(STR_NEWS_KNOWLEDGE), "Wikipedia", WIKIPEDIA, {}, false});
++}
++
++bool Newspaper::isOnFront(const std::string& section) const {
++  return std::any_of(sources.begin(), sources.end(), [&](const Source& source) {
++    return source.section == section && source.url != WIKIPEDIA;
++  });
+ }
+ 
+ void Newspaper::load() {
+@@ -124,6 +156,7 @@ void Newspaper::load() {
+   list.clear();
+   fetched = 0;
+   editionHash = 0;
++  sites.clear();
+   std::string raw;
+   JsonDocument doc;
+   if (Storage.exists(EDITION_PATH) && Storage.readFileToString("NEWS", EDITION_PATH, MAX_EDITION_BYTES, raw) &&
+@@ -131,8 +164,11 @@ void Newspaper::load() {
+     fetched = doc["at"] | 0LL;
+     editionHash = doc["sources"] | 0U;
+     missingSources = doc["missing"] | "";
++    for (const JsonObjectConst item : doc["sites"].as<JsonArrayConst>()) {
++      if (sites.size() < MAX_SITES) sites.push_back({item["h"] | "", item["w"] | false});
++    }
+     for (const JsonObjectConst entry : doc["sections"].as<JsonArrayConst>()) {
+-      if (list.size() >= MAX_SECTIONS) break;
++      if (list.size() > MAX_SECTIONS) break;
+       Section section;
+       section.name = entry["name"] | "";
+       for (const JsonObjectConst item : entry["articles"].as<JsonArrayConst>()) {
+@@ -144,6 +180,7 @@ void Newspaper::load() {
+         article.text = item["x"] | "";
+         article.complete = item["c"] | false;
+         article.read = item["r"] | false;
++        article.blocked = item["b"] | false;
+         section.articles.push_back(std::move(article));
+       }
+       list.push_back(std::move(section));
+@@ -180,6 +217,7 @@ bool Newspaper::startEdition() {
+     source.reached = false;
+   }
+   nextSource = 0;
++  checkQueue.clear();
+   loadingEdition = true;
+   return true;
+ }
+@@ -209,12 +247,29 @@ Newspaper::Event Newspaper::poll() {
+   const bool connected = state == QuietWifi::State::Ready;
+   if (!connected) lastProblem = Problem::NoConnection;
+   if (!wantedLink.empty()) {
+-    wanted = connected ? ArticleReader::load(wantedLink) : ArticleReader::Result{};
++    wanted = {};
++    if (connected && wantedLink.rfind(WIKIPEDIA, 0) == 0) {
++      const std::string title = wantedLink.substr(sizeof(WIKIPEDIA) - 1);
++      if (wikipedia::loadArticle("&titles=" + wikipedia::encodeQuery(title), wanted.text) && !wanted.text.empty()) {
++        wanted.outcome = ArticleReader::Outcome::Complete;
++        wanted.text += textmark::NOTE + std::string(tr(STR_WIKI_SOURCE)) + "\n";
++      } else {
++        wanted.reason = "Wikipedia";
++      }
++    } else if (connected) {
++      wanted = ArticleReader::load(wantedLink);
++    }
+     return Event::Article;
+   }
+   if (connected && nextSource < sourceCount()) {
+     fetchSource(sources[nextSource++]);
+     if (nextSource < sourceCount()) return Event::Progress;
++    queueChecks();
++    if (!checkQueue.empty()) return Event::Progress;
++  } else if (connected && !checkQueue.empty()) {
++    checkSite(sources[checkQueue.back()]);
++    checkQueue.pop_back();
++    if (!checkQueue.empty()) return Event::None;
+   }
+   const bool any = std::any_of(sources.begin(), sources.end(), [](const Source& source) { return source.reached; });
+   if (connected) lastProblem = any ? Problem::None : Problem::NoData;
+@@ -225,7 +280,11 @@ void Newspaper::finish(const Event event) {
+   if (event == Event::Article) {
+     for (auto& section : list) {
+       for (auto& article : section.articles) {
+-        if (article.link != wantedLink || wanted.text.empty()) continue;
++        if (article.link != wantedLink) continue;
++        using Outcome = ArticleReader::Outcome;
++        article.blocked = wanted.outcome == Outcome::Paid || wanted.outcome == Outcome::Wall;
++        if (article.blocked || wanted.outcome == Outcome::Complete) noteSite(article.link, wanted.outcome == Outcome::Wall);
++        if (wanted.text.empty()) continue;
+         // An excerpt of a feed with whole articles must not replace them.
+         if (wanted.text.size() > article.text.size()) article.text = wanted.text;
+         article.complete = true;
+@@ -233,7 +292,11 @@ void Newspaper::finish(const Event event) {
+     }
+     wantedLink.clear();
+     wanted.text.clear();
+-    save();
++    if (holdingSaves) {
++      unsaved = true;
++    } else {
++      save();
++    }
+   } else if (event == Event::Edition) {
+     loadingEdition = false;
+     if (lastProblem == Problem::None) compose();
+@@ -261,7 +324,7 @@ void Newspaper::stop() {
+ 
+ // Whole words only: "Video" must not hide "Videobeweis".
+ bool Newspaper::isHidden(const std::string& title) const {
+-  const std::string text = lower(title);
++  const std::string text = TextSearch::lower(title);
+   return std::any_of(hiddenWords.begin(), hiddenWords.end(), [&](const std::string& word) {
+     for (size_t at = 0; (at = text.find(word, at)) != std::string::npos; ++at) {
+       const size_t behind = at + word.size();
+@@ -272,6 +335,21 @@ bool Newspaper::isHidden(const std::string& title) const {
+ }
+ 
+ void Newspaper::fetchSource(Source& source) {
++  if (source.url == WIKIPEDIA) {
++    source.reached = wikipedia::loadFeatured([&](wikipedia::Featured&& featured) {
++      Article article;
++      article.title = featured.title;
++      article.source = source.name;
++      article.link = WIKIPEDIA + featured.title;
++      article.published = featured.published;
++      article.text = std::move(featured.teaser);
++      source.articles.push_back(std::move(article));
++    });
++    std::stable_sort(source.articles.begin(), source.articles.end(),
++                     [](const Article& a, const Article& b) { return a.published > b.published; });
++    if (source.articles.size() > FEATURED_ARTICLES) source.articles.resize(FEATURED_ARTICLES);
++    return;
++  }
+   const int64_t now = TeamSchedule::localNow();
+   source.reached = feed::read(source.url, [&](feed::Item&& item) {
+     const bool tooOld = now != 0 && item.published != 0 && now - item.published > MAX_AGE;
+@@ -283,6 +361,7 @@ void Newspaper::fetchSource(Source& source) {
+       article.published = item.published;
+       article.text = std::move(item.text);
+       article.complete = article.text.size() >= WHOLE_TEXT;
++      article.blocked = !article.complete && looksPaid(article.title, article.link);
+       source.articles.push_back(std::move(article));
+     }
+     return source.articles.size() < SECTION_ARTICLES;
+@@ -290,6 +369,54 @@ void Newspaper::fetchSource(Source& source) {
+   LOG_INF("NEWS", "%s: %u", source.name.c_str(), static_cast<unsigned>(source.articles.size()));
+ }
+ 
++const Newspaper::Site* Newspaper::siteOf(const std::string& link) const {
++  const std::string host = hostOf(link);
++  const auto found = std::find_if(sites.begin(), sites.end(), [&](const Site& site) { return site.host == host; });
++  return found == sites.end() ? nullptr : &*found;
++}
++
++void Newspaper::noteSite(const std::string& link, const bool wall) {
++  const std::string host = hostOf(link);
++  if (host.empty()) return;
++  sites.erase(std::remove_if(sites.begin(), sites.end(), [&](const Site& site) { return site.host == host; }),
++              sites.end());
++  if (sites.size() >= MAX_SITES) sites.erase(sites.begin());
++  sites.push_back({host, wall});
++}
++
++// One article of each new site is opened, to know from the start whether it lets a reader in.
++void Newspaper::queueChecks() {
++  std::vector<std::string> hosts;
++  for (size_t i = 0; i < sources.size(); ++i) {
++    for (const auto& article : sources[i].articles) {
++      const std::string host = hostOf(article.link);
++      if (article.complete || article.blocked || host.empty() || siteOf(article.link)) continue;
++      if (std::find(hosts.begin(), hosts.end(), host) == hosts.end()) {
++        hosts.push_back(host);
++        checkQueue.push_back(i);
++      }
++      break;
++    }
++  }
++}
++
++void Newspaper::checkSite(Source& source) {
++  for (auto& article : source.articles) {
++    if (article.complete || article.blocked || siteOf(article.link)) continue;
++    auto result = ArticleReader::load(article.link);
++    using Outcome = ArticleReader::Outcome;
++    article.blocked = result.outcome == Outcome::Paid;
++    if (result.outcome == Outcome::Complete || result.outcome == Outcome::Wall) {
++      noteSite(article.link, result.outcome == Outcome::Wall);
++    }
++    if (result.outcome == Outcome::Complete) {
++      article.text = std::move(result.text);
++      article.complete = true;
++    }
++    return;
++  }
++}
++
+ // The sources of a section take turns, each in the order its editors chose.
+ void Newspaper::compose() {
+   const auto sameArticle = [](const Article& a, const Article& b) {
+@@ -328,6 +455,7 @@ void Newspaper::compose() {
+         for (const auto& old : list) {
+           for (const auto& entry : old.articles) {
+             if (entry.link.empty() || entry.link != article.link) continue;
++            article.blocked = article.blocked || entry.blocked;
+             article.read = article.read || entry.read;
+             if (entry.complete && !article.complete) {
+               article.text = entry.text;
+@@ -335,6 +463,9 @@ void Newspaper::compose() {
+             }
+           }
+         }
++        const Site* site = siteOf(article.link);
++        if (!article.complete && site && site->wall) article.blocked = true;
++        if (article.complete) article.blocked = false;
+         section.articles.push_back(std::move(article));
+       }
+     }
+@@ -351,6 +482,11 @@ void Newspaper::save() {
+   doc["at"] = fetched;
+   doc["sources"] = editionHash;
+   doc["missing"] = missingSources;
++  for (const auto& site : sites) {
++    const auto item = doc["sites"].add<JsonObject>();
++    item["h"] = site.host;
++    if (site.wall) item["w"] = true;
++  }
+   const auto sectionList = doc["sections"].to<JsonArray>();
+   for (const auto& section : list) {
+     const auto entry = sectionList.add<JsonObject>();
+@@ -365,6 +501,7 @@ void Newspaper::save() {
+       if (article.text.size() <= MAX_SAVED_TEXT) item["x"] = article.text;
+       if (article.complete && article.text.size() <= MAX_SAVED_TEXT) item["c"] = true;
+       if (article.read) item["r"] = true;
++      if (article.blocked) item["b"] = true;
+     }
+   }
+   String out;
+diff --git a/src/network/Newspaper.h b/src/network/Newspaper.h
+index 8f95b8476..13c4c9d9a 100644
+--- a/src/network/Newspaper.h
++++ b/src/network/Newspaper.h
+@@ -24,6 +24,7 @@ class Newspaper {
+     std::string text;       // As in feed::Item
+     bool complete = false;  // The whole article and not only what the feed has
+     bool read = false;
++    bool blocked = false;   // Only for subscribers, or behind a question about advertising
+   };
+   struct Section {
+     std::string name;
+@@ -34,6 +35,8 @@ class Newspaper {
+   void load();
+   const std::vector<Section>& sections() const { return list; }
+   bool hasEdition() const;
++  // The front page has the sections of the list, not the articles of the day of Wikipedia.
++  bool isOnFront(const std::string& section) const;
+   bool isOld() const;
+   int64_t fetchedAt() const { return fetched; }
+   // Names of sources that could not be reached for this edition.
+@@ -59,6 +62,8 @@ class Newspaper {
+   Event poll();
+   void finish(Event event);
+   void markRead(int section, int article);
++  // Many articles in a row: the card is written once, at the end.
++  void holdSaves() { holdingSaves = true; }
+   void stop();
+ 
+  private:
+@@ -70,6 +75,16 @@ class Newspaper {
+     bool reached = false;
+   };
+ 
++  // What is known about a web site from opening one of its articles.
++  struct Site {
++    std::string host;
++    bool wall = false;
++  };
++
++  const Site* siteOf(const std::string& link) const;
++  void noteSite(const std::string& link, bool wall);
++  void queueChecks();
++  void checkSite(Source& source);
+   void readSources();
+   void fetchSource(Source& source);
+   void compose();
+@@ -78,6 +93,8 @@ class Newspaper {
+ 
+   std::vector<Source> sources;
+   std::vector<std::string> hiddenWords;
++  std::vector<Site> sites;
++  std::vector<size_t> checkQueue;
+   uint32_t sourcesHash = 0;
+   uint32_t editionHash = 0;
+   std::vector<Section> list;
+@@ -85,6 +102,7 @@ class Newspaper {
+   std::string missingSources;
+   bool unsaved = false;  // Only marks: written with the next text or at the end
+   bool loadingEdition = false;
++  bool holdingSaves = false;
+   int nextSource = 0;
+   std::string wantedLink;
+   ArticleReader::Result wanted;
+diff --git a/src/network/WikipediaApi.cpp b/src/network/WikipediaApi.cpp
+new file mode 100644
+index 000000000..0cc7c51ae
+--- /dev/null
++++ b/src/network/WikipediaApi.cpp
+@@ -0,0 +1,260 @@
++#include "WikipediaApi.h"
++
++#include <I18n.h>
++#include <Logging.h>
++
++#include <algorithm>
++#include <cstring>
++#include <iterator>
++#include <vector>
++
++#include "FeedReader.h"
++#include "HttpDownloader.h"
++#include "components/TextPager.h"
++
++namespace {
++// Longer articles are cut here instead of failing; that is still a small book.
++constexpr size_t MAX_ARTICLE_BYTES = 384 * 1024;
++
++std::string address(const std::string& query) {
++  const char* language = std::strcmp(I18N.getCode(), "EN") == 0 ? "en" : "de";
++  return std::string("https://") + language + ".wikipedia.org/w/api.php?" + query;
++}
++
++void appendUtf8(std::string& out, const uint32_t cp) {
++  if (cp < 0x80) {
++    out += static_cast<char>(cp);
++  } else if (cp < 0x800) {
++    out += static_cast<char>(0xC0 | (cp >> 6));
++    out += static_cast<char>(0x80 | (cp & 0x3F));
++  } else if (cp < 0x10000) {
++    out += static_cast<char>(0xE0 | (cp >> 12));
++    out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
++    out += static_cast<char>(0x80 | (cp & 0x3F));
++  } else {
++    out += static_cast<char>(0xF0 | (cp >> 18));
++    out += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
++    out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
++    out += static_cast<char>(0x80 | (cp & 0x3F));
++  }
++}
++
++// Reads the article text straight from the JSON response. A JSON parser would
++// need a second copy in memory and could not read a response that was cut off.
++std::string extractText(const std::string& json) {
++  static constexpr char KEY[] = "\"extract\":\"";
++  size_t at = json.find(KEY);
++  std::string out;
++  if (at == std::string::npos) return out;
++  at += sizeof(KEY) - 1;
++  out.reserve(json.size() - at);
++  const auto unicode = [&json](const size_t from, uint32_t& value) {
++    if (from + 4 > json.size()) return false;
++    value = static_cast<uint32_t>(std::strtoul(json.substr(from, 4).c_str(), nullptr, 16));
++    return true;
++  };
++  while (at < json.size() && json[at] != '"') {
++    if (json[at] != '\\') {
++      out += json[at++];
++      continue;
++    }
++    if (at + 1 >= json.size()) break;
++    const char kind = json[at + 1];
++    at += 2;
++    if (kind == 'n') {
++      out += '\n';
++    } else if (kind == 'u') {
++      uint32_t cp = 0;
++      if (!unicode(at, cp)) break;
++      at += 4;
++      uint32_t low = 0;
++      if (cp >= 0xD800 && cp < 0xDC00 && json.compare(at, 2, "\\u") == 0 && unicode(at + 2, low)) {
++        cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
++        at += 6;
++      }
++      appendUtf8(out, cp);
++    } else if (kind == '"' || kind == '\\' || kind == '/') {
++      out += kind;
++    } else {
++      out += ' ';
++    }
++  }
++  return out;
++}
++
++// Lists of references and links say nothing without the web page around them.
++bool isAppendix(const std::string& title) {
++  static constexpr const char* TITLES[] = {"Einzelnachweise", "Weblinks",       "Literatur",   "Siehe auch", "Anmerkungen",
++                                           "References",      "External links", "Further reading", "See also",   "Notes"};
++  return std::any_of(std::begin(TITLES), std::end(TITLES), [&](const char* entry) { return title == entry; });
++}
++
++void replaceAll(std::string& text, const char* from, const char* to) {
++  const size_t length = std::strlen(from);
++  const size_t replacement = std::strlen(to);
++  for (size_t at = text.find(from); at != std::string::npos; at = text.find(from, at + replacement)) {
++    text.replace(at, length, to);
++  }
++}
++
++// TeX source that the plain-text export leaves behind for formulas.
++void removeFormulas(std::string& line) {
++  for (size_t at = line.find("{\\displaystyle"); at != std::string::npos; at = line.find("{\\displaystyle", at)) {
++    int depth = 0;
++    size_t end = at;
++    for (; end < line.size(); ++end) {
++      if (line[end] == '{') ++depth;
++      if (line[end] == '}' && --depth == 0) break;
++    }
++    line.erase(at, end - at + 1);
++  }
++}
++
++// Phonetic transcriptions use letters the interface fonts do not have.
++void removePhonetics(std::string& line) {
++  for (size_t at = line.find('['); at != std::string::npos; at = line.find('[', at)) {
++    const size_t end = line.find(']', at);
++    if (end == std::string::npos) return;
++    const bool phonetic = std::any_of(line.begin() + at, line.begin() + end, [](const char c) {
++      const auto byte = static_cast<unsigned char>(c);
++      return byte >= 0xC9 && byte <= 0xCD;
++    });
++    if (phonetic) {
++      line.erase(at, end - at + 1);
++    } else {
++      at = end;
++    }
++  }
++  replaceAll(line, "()", "");
++}
++
++// Keeps one line per paragraph, without empty lines, appendices and leftovers.
++std::string cleanArticle(const char* raw) {
++  std::string out;
++  out.reserve(std::strlen(raw));
++  bool skipping = false;
++  while (*raw) {
++    const char* end = std::strchr(raw, '\n');
++    std::string line = end ? std::string(raw, end - raw) : std::string(raw);
++    raw = end ? end + 1 : raw + line.size();
++    replaceAll(line, "\xC2\xA0", " ");
++    replaceAll(line, "\xE2\x80\xAF", " ");
++    replaceAll(line, "\xE2\x80\x89", " ");
++    replaceAll(line, "\xE2\x80\x8B", "");
++    replaceAll(line, "\xC2\xAD", "");
++    const size_t first = line.find_first_not_of(" \t\r");
++    if (first == std::string::npos) continue;
++    line = line.substr(first, line.find_last_not_of(" \t\r") - first + 1);
++    const int level = TextPager::headingLevel(line);
++    if (level == 2) skipping = isAppendix(TextPager::headingText(line, level));
++    if (skipping) continue;
++    if (level == 0) {
++      removeFormulas(line);
++      removePhonetics(line);
++      while (line.find("  ") != std::string::npos) replaceAll(line, "  ", " ");
++      // Formula fragments are spread over lines of single characters.
++      if (line.size() < 3) continue;
++    }
++    out += line;
++    out += '\n';
++  }
++  return out;
++}
++
++// The article a teaser is about: its first bold link, or the first link to an article at all.
++std::string subjectOf(const std::string& html) {
++  std::string first;
++  for (size_t at = 0; (at = html.find("<a ", at)) != std::string::npos; ++at) {
++    const size_t end = html.find('>', at);
++    if (end == std::string::npos) break;
++    const std::string tag = html.substr(at, end - at);
++    const size_t from = tag.find("title=\"");
++    if (from == std::string::npos || tag.find("/wiki/") == std::string::npos) continue;
++    const std::string raw = tag.substr(from + 7, tag.find('"', from + 7) - from - 7);
++    std::string title;
++    for (size_t i = 0; i < raw.size();) {
++      if (raw[i] == '&') {
++        i = feed::decodeEntity(raw, i, title);
++      } else {
++        title += raw[i++];
++      }
++    }
++    const size_t colon = title.find(':');
++    // "Datei:", "Wikipedia:" and the like are no articles; "Alien: Covenant" is one.
++    if (title.empty() || (colon != std::string::npos && title.compare(colon, 2, ": ") != 0)) continue;
++    const size_t bold = html.rfind("<b>", at);
++    const size_t closed = html.rfind("</b>", at);
++    const bool inBold = bold != std::string::npos && (closed == std::string::npos || closed < bold);
++    if (inBold || html.compare(end + 1, 3, "<b>") == 0) return title;
++    if (first.empty()) first = title;
++  }
++  return first;
++}
++}  // namespace
++
++namespace wikipedia {
++std::string encodeQuery(const std::string& value) {
++  std::string out;
++  char hex[4];
++  for (const char raw : value) {
++    const auto c = static_cast<unsigned char>(raw);
++    if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
++      out += raw;
++    } else {
++      snprintf(hex, sizeof(hex), "%%%02X", c);
++      out += hex;
++    }
++  }
++  return out;
++}
++
++std::string apiUrl(const std::string& query) {
++  return address("format=json&formatversion=2&action=query" + query);
++}
++
++bool fetch(const std::string& url, const size_t maxBytes, std::string& body) {
++  body.clear();
++  // Wikimedia asks API clients to identify themselves.
++  const std::vector<HttpDownloader::Header> headers = {
++      {"Api-User-Agent", "InkQuest/1 (e-reader firmware based on https://github.com/uxjulia/CrossInk)"}};
++  HttpDownloader::DownloadOptions options;
++  options.transport = HttpDownloader::Transport::WOLFSSL;
++  options.headers = &headers;
++  bool full = false;
++  const auto result = HttpDownloader::streamUrl(
++      url,
++      [&](const uint8_t* data, const size_t length) {
++        body.append(reinterpret_cast<const char*>(data), std::min(length, maxBytes - body.size()));
++        full = body.size() >= maxBytes;
++        return !full;
++      },
++      nullptr, "", "", options);
++  if (result == HttpDownloader::OK || full) return true;
++  LOG_ERR("WIKI", "Request failed: %d", static_cast<int>(result));
++  return false;
++}
++
++bool loadArticle(const std::string& page, std::string& text) {
++  text.clear();
++  std::string body;
++  if (!fetch(apiUrl("&prop=extracts&explaintext=1&exsectionformat=wiki&redirects=1" + page), MAX_ARTICLE_BYTES, body)) {
++    return false;
++  }
++  text = cleanArticle(extractText(body).c_str());
++  return true;
++}
++
++bool loadFeatured(const std::function<void(Featured&&)>& onArticle) {
++  return feed::read(
++      address("action=featuredfeed&feed=featured&feedformat=atom"),
++      [&](feed::Item&& item) {
++        Featured featured;
++        featured.title = subjectOf(item.html);
++        featured.teaser = std::move(item.text);
++        featured.published = item.published;
++        if (!featured.title.empty()) onArticle(std::move(featured));
++        return true;
++      },
++      true);
++}
++}  // namespace wikipedia
+diff --git a/src/network/WikipediaApi.h b/src/network/WikipediaApi.h
+new file mode 100644
+index 000000000..02d523244
+--- /dev/null
++++ b/src/network/WikipediaApi.h
+@@ -0,0 +1,26 @@
++#pragma once
++
++#include <cstdint>
++#include <functional>
++#include <string>
++
++// Articles of Wikipedia in the language of the interface, as plain text for TextPager.
++namespace wikipedia {
++
++std::string encodeQuery(const std::string& value);
++// Address of a query; query starts with "&".
++std::string apiUrl(const std::string& query);
++// Loads at most maxBytes. A longer response is cut off and still returned. Blocks.
++bool fetch(const std::string& url, size_t maxBytes, std::string& body);
++// page is "&pageids=..." or "&titles=...". The text is empty when there is no such article.
++bool loadArticle(const std::string& page, std::string& text);
++
++struct Featured {
++  std::string title;
++  std::string teaser;
++  int64_t published = 0;  // Local seconds
++};
++// The article of the day of today and the days before, as the main page has them.
++bool loadFeatured(const std::function<void(Featured&&)>& onArticle);
++
++}  // namespace wikipedia
+diff --git a/src/util/TextSearch.cpp b/src/util/TextSearch.cpp
+new file mode 100644
+index 000000000..30c954be2
+--- /dev/null
++++ b/src/util/TextSearch.cpp
+@@ -0,0 +1,13 @@
++#include "TextSearch.h"
++
++namespace TextSearch {
++std::string lower(std::string text) {
++  for (size_t i = 0; i < text.size(); ++i) {
++    if (text[i] >= 'A' && text[i] <= 'Z') text[i] = static_cast<char>(text[i] + 'a' - 'A');
++    const bool umlaut = i > 0 && text[i - 1] == '\xC3' && (text[i] == '\x84' || text[i] == '\x96' || text[i] == '\x9C');
++    if (umlaut) text[i] = static_cast<char>(text[i] + 0x20);
++  }
++  return text;
++}
++
++}  // namespace TextSearch
+diff --git a/src/util/TextSearch.h b/src/util/TextSearch.h
+new file mode 100644
+index 000000000..8283d6e72
+--- /dev/null
++++ b/src/util/TextSearch.h
+@@ -0,0 +1,8 @@
++#pragma once
++
++#include <string>
++
++namespace TextSearch {
++// Lower case for the German alphabet.
++std::string lower(std::string text);
++}  // namespace TextSearch
+-- 
+2.43.0
+
