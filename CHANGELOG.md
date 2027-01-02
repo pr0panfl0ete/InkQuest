@@ -2,6 +2,23 @@
 
 Was InkQuest gegenüber CrossInk ändert, die neueste Version zuerst. Dieselbe Liste steht auf dem Reader unter **Einstellungen → System → InkQuest-Log**.
 
+## 2.1.0.30 (02.01.2027)
+
+- Zeitung und Fußball fragen beim Öffnen, ob neue Daten geladen werden sollen, wenn der letzte Abruf über eine Stunde her ist; nach Später ist eine Stunde Ruhe
+- Auf Jetzt laden kommt alles in einem Zug: alle Artikel, Spiele, Berichte und News; unten stehen Menge, Prozent und Restzeit
+- Laden und Lesen laufen getrennt: Blättern wartet nicht mehr auf das Netz, ein angetippter Artikel kommt zuerst
+- Zeitung: Tagesausgaben der letzten 7 Tage über das Uhrsymbol, ältere werden gelöscht
+- Zeitung: gemerkte Artikel über das Lesezeichen am Ende der Reiter; kürzere Namen der Rubriken
+- Zeitung: mehr Quellen (Euronews, t-online, n-tv); berichten mehrere über dasselbe, kommt nur ein Artikel
+- Zeitung: Fußball zuerst, anderer Sport nur zu WM, EM und Olympia; reißerische Überschriften fallen weg
+- Eintracht: Spielberichte aller Spiele dieser Saison, neutrale Quellen zuerst, neu mit bundesliga.com; zum Saisonwechsel werden sie gelöscht
+- Eintracht: Anzahl der Berichte neben dem Blattsymbol; jeder Bericht mit seiner eigenen Überschrift
+- Standby: Infoseite mit Cover, Lesefortschritt, nächstem Spiel und Schlagzeilen; umschaltbar auf Infozeile oder nur Cover (Einstellungen → Anzeige → Standby-Infos)
+- Startseite: das WLAN-Symbol zeigt WLAN, Handy-Hotspot oder keine Verbindung
+- Wikipedia aus dem Buch: ein Wort gedrückt halten und Wikipedia antippen
+- Wikipedia: kein Netzwerkfenster mehr, dafür Zaubersprüche
+- Artikel vom Handy senden: in der Merkliste das Funksymbol antippen und den QR-Code scannen
+
 ## 2.1.0.29 (02.01.2027)
 
 - Eintracht: Spielberichte von hessenschau, SGE4EVER.de, Sportschau und Sky Sport, als eigener Reiter beim Spiel
