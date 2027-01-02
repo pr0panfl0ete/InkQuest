@@ -1,0 +1,2462 @@
+From 45d6048b1f94e83339e86934f5e434d180b12cf5 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 2 Jan 2027 19:01:32 +0100
+Subject: [PATCH] Laden geht im Hintergrund weiter, Netz in der oberen Leiste
+
+---
+ lib/I18n/translations/english.yaml            |  18 +-
+ lib/I18n/translations/german.yaml             |  18 +-
+ src/InkQuestLog.h                             |  10 +-
+ src/activities/Activity.h                     |   8 +
+ src/activities/ActivityManager.cpp            |  67 +++++-
+ src/activities/ActivityManager.h              |   9 +
+ src/activities/CatalogActivity.h              |   1 +
+ .../browser/OpdsBookBrowserActivity.h         |   1 +
+ src/activities/home/HomeActivity.cpp          |  18 +-
+ src/activities/home/HomeActivity.h            |   2 -
+ .../network/CalibreConnectActivity.h          |   1 +
+ .../network/CrossPointWebServerActivity.h     |   1 +
+ .../network/NearbyBookTransferActivity.h      |   1 +
+ .../network/NearbyStatsSyncActivity.h         |   1 +
+ src/activities/network/NetworksActivity.cpp   |   2 +
+ src/activities/network/StatsUploadActivity.h  |   1 +
+ src/activities/network/UsbDriveActivity.h     |   1 +
+ .../network/WifiSelectionActivity.h           |   1 +
+ src/activities/reader/KOReaderSyncActivity.h  |   1 +
+ .../reader/NearbyBookPositionSyncActivity.h   |   1 +
+ .../settings/AssetDownloadActivity.h          |   1 +
+ src/activities/settings/ClockSyncActivity.h   |   1 +
+ .../settings/FontDownloadActivity.h           |   1 +
+ .../settings/KOReaderAuthActivity.h           |   1 +
+ src/activities/settings/OtaUpdateActivity.h   |   1 +
+ .../settings/PluginHubInstallActivity.h       |   1 +
+ .../settings/SdFirmwareUpdateActivity.h       |   1 +
+ src/activities/util/FootballActivity.cpp      | 132 ++++++++---
+ src/activities/util/FootballActivity.h        |  12 +-
+ src/activities/util/MorningActivity.cpp       | 220 ------------------
+ src/activities/util/MorningActivity.h         |  55 -----
+ src/activities/util/NewspaperActivity.cpp     | 213 ++++++++++-------
+ src/activities/util/NewspaperActivity.h       |  16 +-
+ src/activities/util/WikipediaActivity.cpp     |   3 +-
+ src/components/CoverGridHomeUi.cpp            |  11 +-
+ src/components/InfoPage.cpp                   |  11 +
+ src/components/InfoPage.h                     |   3 +
+ src/components/RefreshQuestion.cpp            |  46 +++-
+ src/components/RefreshQuestion.h              |   6 +-
+ src/components/TopBar.cpp                     |  41 +++-
+ src/components/TopBar.h                       |   6 +-
+ src/components/icons/networkIcons.h           |  10 +-
+ src/components/icons/transferIcon.h           |  10 +
+ src/main.cpp                                  |   1 +
+ src/network/BackgroundStep.cpp                |  24 +-
+ src/network/BackgroundStep.h                  |   5 +
+ src/network/HomeWeather.cpp                   |   3 +
+ src/network/MatchReports.cpp                  |   9 +
+ src/network/MatchReports.h                    |   2 +
+ src/network/Newspaper.cpp                     |  18 +-
+ src/network/Newspaper.h                       |  17 +-
+ src/network/QuietWifi.cpp                     |  45 +++-
+ src/network/QuietWifi.h                       |  14 +-
+ 53 files changed, 619 insertions(+), 484 deletions(-)
+ delete mode 100644 src/activities/util/MorningActivity.cpp
+ delete mode 100644 src/activities/util/MorningActivity.h
+ create mode 100644 src/components/icons/transferIcon.h
+
+diff --git a/lib/I18n/translations/english.yaml b/lib/I18n/translations/english.yaml
+index 44b4ff1ab..80b99821f 100644
+--- a/lib/I18n/translations/english.yaml
++++ b/lib/I18n/translations/english.yaml
+@@ -556,19 +556,7 @@ STR_NEWS_KNOWLEDGE: "Knowledge"
+ STR_NEWS_EXCERPT: "excerpt only"
+ STR_NEWS_CLOSED: "Closed – only this excerpt is free. The round arrow tries again."
+ STR_NEWS_WALL: "The site asks for advertising or a subscription – only this excerpt is free."
+-STR_MORNING: "Morning edition"
+ STR_MORNING_LOAD: "Load all"
+-STR_MORNING_WEATHER: "Weather"
+-STR_MORNING_MATCHES: "Eintracht: matches"
+-STR_MORNING_CLUB: "Eintracht: news"
+-STR_MORNING_ARTICLES: "Whole articles"
+-STR_MORNING_COUNT: "%d of %d"
+-STR_MORNING_RUNNING: "loading …"
+-STR_MORNING_READY: "done"
+-STR_MORNING_FAILED: "out of reach"
+-STR_MORNING_HINT: "This takes a few minutes."
+-STR_MORNING_DONE: "All there. Wi-Fi is off again."
+-STR_MORNING_EXCERPTS: "%d articles are excerpts only."
+ STR_SLEEP_INFO_LINE: "Sleep screen info"
+ STR_YEAR: "Reading year"
+ STR_YEAR_READ: "Read"
+@@ -607,7 +595,7 @@ STR_NEWS_MINUTES: "about %d min"
+ STR_NEWS_STILL_FILLING: "The articles are still loading"
+ STR_TEAM_PROGRESS: "Loading %d/%d · %d %%"
+ STR_NEWS_ARCHIVE: "Earlier editions"
+-STR_NEWS_NO_ARCHIVE: "Earlier editions appear here from tomorrow"
++STR_NEWS_NO_ARCHIVE: "Earlier editions from tomorrow"
+ STR_REFRESH_LAST: "Last fetched"
+ STR_REFRESH_ASK: "Look for new data?"
+ STR_REFRESH_NOW: "Load now"
+@@ -616,6 +604,8 @@ STR_NEWS_AS_OF_SHORT: "As of"
+ STR_SLEEP_INFO_NONE: "Cover only"
+ STR_SLEEP_INFO_ROW: "Line"
+ STR_SLEEP_INFO_PAGE: "Page"
++STR_NEWS_ALL_LOADED: "Done: %d articles to read offline"
++STR_NEWS_COMPLETE: "All loaded"
+ STR_INKQUEST_LOG: "InkQuest log"
+ STR_WIKI_CLEAR: "Clear history"
+ STR_WIKI_RECENT: "History"
+@@ -676,7 +666,7 @@ STR_NEWS_OLDER: "Load Older Articles"
+ STR_NEWS_SOURCE: "Source: SGE4EVER.de"
+ STR_NEWSPAPER: "News"
+ STR_NEWS_FRONT: "Today"
+-STR_NEWS_PROGRESS: "Loading %d of %d …"
++STR_NEWS_PROGRESS: "Source %d/%d · %d %%"
+ STR_NEWS_LOADING_ARTICLE: "Loading the whole article …"
+ STR_NEWS_EXCERPT_ONLY: "The page has no further text"
+ STR_NEWS_PAID: "Paid article – only this excerpt is free."
+diff --git a/lib/I18n/translations/german.yaml b/lib/I18n/translations/german.yaml
+index 1d96ea5c6..4b9eafb32 100644
+--- a/lib/I18n/translations/german.yaml
++++ b/lib/I18n/translations/german.yaml
+@@ -454,19 +454,7 @@ STR_NEWS_KNOWLEDGE: "Wissen"
+ STR_NEWS_EXCERPT: "nur Anriss"
+ STR_NEWS_CLOSED: "Gesperrt – frei ist nur dieser Anriss. Der Kreispfeil versucht es noch einmal."
+ STR_NEWS_WALL: "Die Seite verlangt Werbung oder ein Abo – frei ist nur dieser Anriss."
+-STR_MORNING: "Morgenausgabe"
+ STR_MORNING_LOAD: "Alles laden"
+-STR_MORNING_WEATHER: "Wetter"
+-STR_MORNING_MATCHES: "Eintracht: Spiele"
+-STR_MORNING_CLUB: "Eintracht: News"
+-STR_MORNING_ARTICLES: "Ganze Artikel"
+-STR_MORNING_COUNT: "%d von %d"
+-STR_MORNING_RUNNING: "lädt …"
+-STR_MORNING_READY: "fertig"
+-STR_MORNING_FAILED: "nicht erreichbar"
+-STR_MORNING_HINT: "Das dauert ein paar Minuten."
+-STR_MORNING_DONE: "Alles da. Das WLAN ist wieder aus."
+-STR_MORNING_EXCERPTS: "%d Artikel gibt es nur als Anriss."
+ STR_SLEEP_INFO_LINE: "Standby-Infos"
+ STR_YEAR: "Lesejahr"
+ STR_YEAR_READ: "Gelesen"
+@@ -505,7 +493,7 @@ STR_NEWS_MINUTES: "ca. %d Min."
+ STR_NEWS_STILL_FILLING: "Die Artikel werden noch geladen"
+ STR_TEAM_PROGRESS: "Lade %d/%d · %d %%"
+ STR_NEWS_ARCHIVE: "Frühere Ausgaben"
+-STR_NEWS_NO_ARCHIVE: "Ab morgen stehen hier die früheren Ausgaben"
++STR_NEWS_NO_ARCHIVE: "Frühere Ausgaben ab morgen"
+ STR_REFRESH_LAST: "Letzter Abruf"
+ STR_REFRESH_ASK: "Nach neuen Daten suchen?"
+ STR_REFRESH_NOW: "Jetzt laden"
+@@ -514,6 +502,8 @@ STR_NEWS_AS_OF_SHORT: "Stand"
+ STR_SLEEP_INFO_NONE: "Nur Cover"
+ STR_SLEEP_INFO_ROW: "Infozeile"
+ STR_SLEEP_INFO_PAGE: "Infoseite"
++STR_NEWS_ALL_LOADED: "Fertig: %d Artikel offline lesbar"
++STR_NEWS_COMPLETE: "Alles geladen"
+ STR_INKQUEST_LOG: "InkQuest-Log"
+ STR_WIKI_CLEAR: "Verlauf löschen"
+ STR_WIKI_RECENT: "Verlauf"
+@@ -574,7 +564,7 @@ STR_NEWS_OLDER: "Ältere Artikel laden"
+ STR_NEWS_SOURCE: "Quelle: SGE4EVER.de"
+ STR_NEWSPAPER: "Zeitung"
+ STR_NEWS_FRONT: "Heute"
+-STR_NEWS_PROGRESS: "Lade %d von %d …"
++STR_NEWS_PROGRESS: "Quelle %d/%d · %d %%"
+ STR_NEWS_LOADING_ARTICLE: "Ganzer Artikel wird geladen …"
+ STR_NEWS_EXCERPT_ONLY: "Auf der Seite steht kein weiterer Text"
+ STR_NEWS_PAID: "Bezahlartikel – frei ist nur dieser Anriss."
+diff --git a/src/InkQuestLog.h b/src/InkQuestLog.h
+index fceabc62c..2b6fcf20d 100644
+--- a/src/InkQuestLog.h
++++ b/src/InkQuestLog.h
+@@ -1,7 +1,15 @@
+ #pragma once
+ 
+ // Created from CHANGELOG.md of the InkQuest repository.
+-inline constexpr char INKQUEST_LOG[] = R"LOG(== 2.1.0.30 (02.01.2027) ==
++inline constexpr char INKQUEST_LOG[] = R"LOG(== 2.1.0.31 (02.01.2027) ==
++• Laden geht weiter, wenn du die Seite verlässt: Startseite, Bücher und andere Seiten bleiben dabei bedienbar
++• Antippen und Blättern haben Vorrang vor dem Laden; die Anzeige wird nicht neu gezeichnet, während du tippst
++• Obere Leiste: Symbol für WLAN, Handy-Hotspot oder kein Netz; zwei Pfeile daneben heißen, dass die Verbindung gerade steht
++• Zeitung und Fußball: Balken mit Quelle oder Artikel, Prozent und Restzeit statt Aktualisiere
++• Die Frage nach neuen Daten kommt nur noch, wenn letzter Abruf und letzte Frage beide über eine Stunde her sind, auch nach dem Standby
++• Das WLAN bleibt zwischen zwei Abrufen verbunden, statt sich jedes Mal neu anzumelden
++• Zeitung: Alles laden holt fehlende Artikel und die Eintracht-Daten im Hintergrund, ohne eigene Seite
++== 2.1.0.30 (02.01.2027) ==
+ • Zeitung und Fußball fragen beim Öffnen, ob neue Daten geladen werden sollen, wenn der letzte Abruf über eine Stunde her ist; nach Später ist eine Stunde Ruhe
+ • Auf Jetzt laden kommt alles in einem Zug: alle Artikel, Spiele, Berichte und News; unten stehen Menge, Prozent und Restzeit
+ • Laden und Lesen laufen getrennt: Blättern wartet nicht mehr auf das Netz, ein angetippter Artikel kommt zuerst
+diff --git a/src/activities/Activity.h b/src/activities/Activity.h
+index 330277a5a..afe45ae7d 100644
+--- a/src/activities/Activity.h
++++ b/src/activities/Activity.h
+@@ -62,6 +62,14 @@ class Activity {
+   // Overrides must return a fixed value that does not depend on render state.
+   virtual uint8_t inputPollDelayMs() const { return 10; }
+   virtual bool preventAutoSleep() { return false; }
++  // Something is still being loaded: the activity is kept after onExit() until it is done.
++  virtual bool keepsWorking() const { return false; }
++  // One small piece of it while another activity is on screen.
++  virtual void workInBackground() {}
++  // Saves what there is and frees the radio.
++  virtual void stopWork() {}
++  // Uses Wi-Fi or the card in a way that allows no loading beside it.
++  virtual bool needsRadio() const { return false; }
+   // While true, main-loop global controls and activity replacement are
+   // suspended so an exclusive storage owner cannot race the filesystem.
+   virtual bool requiresExclusiveStorageLoop() const { return false; }
+diff --git a/src/activities/ActivityManager.cpp b/src/activities/ActivityManager.cpp
+index 61d4f4faf..bd7b5b365 100644
+--- a/src/activities/ActivityManager.cpp
++++ b/src/activities/ActivityManager.cpp
+@@ -45,6 +45,8 @@
+ #include "network/CrossPointWebServerActivity.h"
+ #include "network/NearbyBookTransferActivity.h"
+ #include "network/NearbyStatsSyncActivity.h"
++#include "network/BackgroundStep.h"
++#include "network/QuietWifi.h"
+ #include "network/UsbDriveActivity.h"
+ #include "reader/BookReadingStats.h"
+ #include "reader/BookStatsActivity.h"
+@@ -64,6 +66,7 @@
+ #include "util/TwoFingerSwipe.h"
+ 
+ namespace {
++constexpr uint32_t SLEEP_WAIT_MS = 3000;
+ constexpr uint32_t FILE_TRANSFER_MODE_MASK = 0xFF;
+ constexpr uint32_t FILE_TRANSFER_RETURN_TO_READER = 1U << 8;
+ 
+@@ -658,6 +661,7 @@ void ActivityManager::loop(const bool isolatedInput) {
+   }
+ 
+   processPendingActivities();
++  workInBackground();
+ }
+ 
+ void ActivityManager::processPendingActivities() {
+@@ -766,7 +770,7 @@ void ActivityManager::processPendingActivities() {
+         exitActivity(lock);
+         // Clear the stack
+         while (!stackActivities.empty()) {
+-          stackActivities.back()->onExit();
++          closeActivity(stackActivities.back());
+           stackActivities.pop_back();
+         }
+       } else if (pendingAction == PendingAction::Push) {
+@@ -975,16 +979,64 @@ void ActivityManager::notifyUserInput() {
+   if (currentActivity) currentActivity->onUserInput();
+ }
+ 
++void ActivityManager::closeActivity(std::unique_ptr<Activity>& activity) {
++  activity->onExit();
++  if (activity->keepsWorking()) working.push_back(std::move(activity));
++  activity.reset();
++}
++
++std::unique_ptr<Activity> ActivityManager::takeWorking(const char* name) {
++  const auto found = std::find_if(working.begin(), working.end(), [&](const auto& entry) { return entry->name == name; });
++  if (found == working.end()) return nullptr;
++  auto activity = std::move(*found);
++  working.erase(found);
++  return activity;
++}
++
++bool ActivityManager::isWorking(const char* name) const {
++  return std::any_of(working.begin(), working.end(), [&](const auto& entry) { return entry->name == name; });
++}
++
++void ActivityManager::workInBackground() {
++  QuietWifi::tick();
++  if (RenderLock::peek()) return;  // The page on screen comes first
++  for (size_t i = 0; i < working.size();) {
++    working[i]->workInBackground();
++    if (working[i]->keepsWorking()) {
++      ++i;
++      continue;
++    }
++    working[i]->stopWork();
++    working.erase(working.begin() + static_cast<std::ptrdiff_t>(i));
++  }
++  for (const auto& activity : stackActivities) activity->workInBackground();
++}
++
++void ActivityManager::stopWorking(const uint32_t limitMs) {
++  const bool quiet = BackgroundStep::quiet(limitMs);
++  for (auto& activity : working) {
++    if (quiet) {
++      activity->stopWork();
++    } else {
++      (void)activity.release();  // Its request still runs; the device restarts or sleeps now
++    }
++  }
++  working.clear();
++  if (!quiet) return;
++  for (const auto& activity : stackActivities) activity->stopWork();
++  QuietWifi::offIfIdle();
++}
++
+ void ActivityManager::exitActivity(const RenderLock& lock) {
+   // Note: lock must be held by the caller
+   if (currentActivity) {
+     TouchRegistry::getInstance().clear();
+-    currentActivity->onExit();
+-    currentActivity.reset();
++    closeActivity(currentActivity);
+   }
+ }
+ 
+ void ActivityManager::enterCurrentActivity() {
++  if (currentActivity->needsRadio()) stopWorking();
+   {
+     RenderLock lock;
+     mappedInput.setMenuMode(currentActivity->usesMenuButtonOrientation());
+@@ -1262,9 +1314,10 @@ bool ActivityManager::goToSleep(SleepRequest request, ChargingBookPreparation* r
+   TouchRegistry::getInstance().clear();
+   exitActivity(*lock);
+   while (!stackActivities.empty()) {
+-    stackActivities.back()->onExit();
++    closeActivity(stackActivities.back());
+     stackActivities.pop_back();
+   }
++  stopWorking(SLEEP_WAIT_MS);
+   pendingHomeReaderTarget = nullptr;
+   afterReturnActivity.reset();
+   afterReturnOwner = nullptr;
+@@ -1368,7 +1421,11 @@ void ActivityManager::popActivity() {
+   pendingAction = PendingAction::Pop;
+ }
+ 
+-bool ActivityManager::preventAutoSleep() const { return currentActivity && currentActivity->preventAutoSleep(); }
++bool ActivityManager::preventAutoSleep() const {
++  return !working.empty() || (currentActivity && currentActivity->preventAutoSleep()) ||
++         std::any_of(stackActivities.begin(), stackActivities.end(),
++                     [](const auto& activity) { return activity->keepsWorking(); });
++}
+ 
+ bool ActivityManager::requiresExclusiveStorageLoop() const {
+   return currentActivity && currentActivity->requiresExclusiveStorageLoop();
+diff --git a/src/activities/ActivityManager.h b/src/activities/ActivityManager.h
+index e8ec46da5..6c1f63dae 100644
+--- a/src/activities/ActivityManager.h
++++ b/src/activities/ActivityManager.h
+@@ -93,6 +93,9 @@ class ActivityManager {
+   GfxRenderer& renderer;
+   MappedInputManager& mappedInput;
+   std::vector<std::unique_ptr<Activity>> stackActivities;
++  std::vector<std::unique_ptr<Activity>> working;  // Closed, but still loading
++  void closeActivity(std::unique_ptr<Activity>& activity);
++  void workInBackground();
+   std::unique_ptr<Activity> currentActivity;
+ #if CROSSINK_APP_CAP_TOUCH
+   LiveLightSwipeState edgeLightSwipe;
+@@ -233,6 +236,12 @@ class ActivityManager {
+   void popActivity();
+ 
+   bool preventAutoSleep() const;
++  // An activity that went on loading after it was closed, to be opened again.
++  std::unique_ptr<Activity> takeWorking(const char* name);
++  bool isWorking(const char* name) const;
++  void keepWorking(std::unique_ptr<Activity>&& activity) { working.push_back(std::move(activity)); }
++  // Before sleeping or for the radio. 0 waits as long as it takes.
++  void stopWorking(uint32_t limitMs = 0);
+   bool requiresExclusiveStorageLoop() const;
+   // The active activity has an open modal that owns all global shortcuts and
+   // gestures until it is dismissed.
+diff --git a/src/activities/CatalogActivity.h b/src/activities/CatalogActivity.h
+index 4d6b11c43..05fa5f2b1 100644
+--- a/src/activities/CatalogActivity.h
++++ b/src/activities/CatalogActivity.h
+@@ -25,6 +25,7 @@ class CatalogActivity : public UiListActivity {
+   };
+ 
+   void onEnter() override;
++  bool needsRadio() const override { return true; }
+   void onExit() override;
+ 
+  protected:
+diff --git a/src/activities/browser/OpdsBookBrowserActivity.h b/src/activities/browser/OpdsBookBrowserActivity.h
+index 130b535f3..078cafd5e 100644
+--- a/src/activities/browser/OpdsBookBrowserActivity.h
++++ b/src/activities/browser/OpdsBookBrowserActivity.h
+@@ -38,6 +38,7 @@ class OpdsBookBrowserActivity final : public Activity {
+   explicit OpdsBookBrowserActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, OpdsServer server);
+ 
+   void onEnter() override;
++  bool needsRadio() const override { return true; }
+   void onExit() override;
+   void loop() override;
+   void render(RenderLock&&) override;
+diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
+index 347a7fe00..eb293eeeb 100644
+--- a/src/activities/home/HomeActivity.cpp
++++ b/src/activities/home/HomeActivity.cpp
+@@ -41,6 +41,7 @@
+ #include "SavedItemsHomeActivity.h"
+ #include "WifiCredentialStore.h"
+ #include "activities/network/NetworksActivity.h"
++#include "components/TopBar.h"
+ #include "activities/util/ConfirmationActivity.h"
+ #include "activities/util/FootballActivity.h"
+ #include "activities/util/NewspaperActivity.h"
+@@ -1554,6 +1555,14 @@ void HomeActivity::showBookActionMenu(const int index) {
+   });
+ }
+ 
++// The one that is still loading, otherwise a new one.
++template <typename T>
++static std::unique_ptr<Activity> openOrReturn(const char* name, GfxRenderer& renderer, MappedInputManager& mappedInput) {
++  auto activity = activityManager.takeWorking(name);
++  if (!activity) activity = std::make_unique<T>(renderer, mappedInput);
++  return activity;
++}
++
+ // Articles count as reading, so the statistics may have grown.
+ void HomeActivity::returnFromReading() {
+   {
+@@ -1567,7 +1576,7 @@ void HomeActivity::returnFromReading() {
+ 
+ void HomeActivity::openFootball() {
+   weather.stop();
+-  startActivityForResult(std::make_unique<FootballActivity>(renderer, mappedInput),
++  startActivityForResult(openOrReturn<FootballActivity>("Football", renderer, mappedInput),
+                          [this](const ActivityResult&) { returnFromReading(); });
+ }
+ 
+@@ -1612,10 +1621,7 @@ void HomeActivity::loop() {
+     requestUpdate();
+   }
+ 
+-  if (statsHomeUi && NetworkState::current() != shownNetwork) {
+-    shownNetwork = NetworkState::current();
+-    requestUpdate();
+-  }
++  if (statsHomeUi && TopBar::isUsed() && TopBar::networkChanged()) requestUpdate();
+ 
+   if (quickActionsLongPowerHandled) {
+     if (!mappedInput.isPressed(MappedInputManager::Button::Power)) {
+@@ -2278,7 +2284,7 @@ void HomeActivity::activateCoverGridSelection() {
+       break;
+     case HomeTab::News:
+       weather.stop();
+-      startActivityForResult(std::make_unique<NewspaperActivity>(renderer, mappedInput),
++      startActivityForResult(openOrReturn<NewspaperActivity>("Newspaper", renderer, mappedInput),
+                              [this](const ActivityResult&) { returnFromReading(); });
+       break;
+     case HomeTab::Football:
+diff --git a/src/activities/home/HomeActivity.h b/src/activities/home/HomeActivity.h
+index c3d11614b..6c0aeab48 100644
+--- a/src/activities/home/HomeActivity.h
++++ b/src/activities/home/HomeActivity.h
+@@ -9,7 +9,6 @@
+ #include <utility>
+ #include <vector>
+ 
+-#include "network/NetworkState.h"
+ #include "./FileBrowserActivity.h"
+ #include "QuickActions.h"
+ #include "activities/Activity.h"
+@@ -151,7 +150,6 @@ class HomeActivity final : public Activity {
+   void openWeather();
+   void openFootball();
+   void openNetworks();
+-  NetworkState::Kind shownNetwork = NetworkState::current();
+   void returnFromReading();
+   bool handleCoverLongPress();
+   void showBookActionMenu(int index);
+diff --git a/src/activities/network/CalibreConnectActivity.h b/src/activities/network/CalibreConnectActivity.h
+index 185bcda94..7af40682a 100644
+--- a/src/activities/network/CalibreConnectActivity.h
++++ b/src/activities/network/CalibreConnectActivity.h
+@@ -40,6 +40,7 @@ class CalibreConnectActivity final : public Activity {
+   explicit CalibreConnectActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool returnToReader = false)
+       : Activity("CalibreConnect", renderer, mappedInput), returnToReader(returnToReader) {}
+   void onEnter() override;
++  bool needsRadio() const override { return true; }
+   void onExit() override;
+   void loop() override;
+   void render(RenderLock&&) override;
+diff --git a/src/activities/network/CrossPointWebServerActivity.h b/src/activities/network/CrossPointWebServerActivity.h
+index 9bd6211e0..e8efa2749 100644
+--- a/src/activities/network/CrossPointWebServerActivity.h
++++ b/src/activities/network/CrossPointWebServerActivity.h
+@@ -85,6 +85,7 @@ class CrossPointWebServerActivity final : public Activity {
+         initialNetworkMode(initialNetworkMode),
+         networkBootReady(networkBootReady) {}
+   void onEnter() override;
++  bool needsRadio() const override { return true; }
+   void onExit() override;
+   void loop() override;
+   void render(RenderLock&&) override;
+diff --git a/src/activities/network/NearbyBookTransferActivity.h b/src/activities/network/NearbyBookTransferActivity.h
+index fe395a523..d38e1836c 100644
+--- a/src/activities/network/NearbyBookTransferActivity.h
++++ b/src/activities/network/NearbyBookTransferActivity.h
+@@ -24,6 +24,7 @@ class NearbyBookTransferActivity final : public Activity {
+   ~NearbyBookTransferActivity() override;
+ 
+   void onEnter() override;
++  bool needsRadio() const override { return true; }
+   void onExit() override;
+   void loop() override;
+   void render(RenderLock&&) override;
+diff --git a/src/activities/network/NearbyStatsSyncActivity.h b/src/activities/network/NearbyStatsSyncActivity.h
+index 76090e798..62b6d4e23 100644
+--- a/src/activities/network/NearbyStatsSyncActivity.h
++++ b/src/activities/network/NearbyStatsSyncActivity.h
+@@ -20,6 +20,7 @@ class NearbyStatsSyncActivity final : public Activity {
+   ~NearbyStatsSyncActivity() override;
+ 
+   void onEnter() override;
++  bool needsRadio() const override { return true; }
+   void onExit() override;
+   void loop() override;
+   void render(RenderLock&&) override;
+diff --git a/src/activities/network/NetworksActivity.cpp b/src/activities/network/NetworksActivity.cpp
+index 22c376716..c1ee42339 100644
+--- a/src/activities/network/NetworksActivity.cpp
++++ b/src/activities/network/NetworksActivity.cpp
+@@ -91,6 +91,7 @@ void NetworksActivity::toggleFavourite(const int index) {
+ }
+ 
+ void NetworksActivity::look() {
++  QuietWifi::offIfIdle();
+   scan.start();
+   requestUpdate();
+ }
+@@ -138,6 +139,7 @@ Rect NetworksActivity::starRect(const int index) const {
+ 
+ void NetworksActivity::useNetwork(const std::string& name) {
+   scan.stop();
++  activityManager.stopWorking();  // It is loading through the other network
+   previous = WIFI_STORE.getLastConnectedSsid();
+   WIFI_STORE.setLastConnectedSsid(name);
+   testing = wifi.start() == QuietWifi::State::Joining;
+diff --git a/src/activities/network/StatsUploadActivity.h b/src/activities/network/StatsUploadActivity.h
+index 814326f75..3ee98eceb 100644
+--- a/src/activities/network/StatsUploadActivity.h
++++ b/src/activities/network/StatsUploadActivity.h
+@@ -64,6 +64,7 @@ class StatsUploadActivity final : public Activity {
+     restartOnLeave = restart;
+   }
+   void onEnter() override;
++  bool needsRadio() const override { return true; }
+   void onExit() override;
+   void loop() override;
+   void render(RenderLock&&) override;
+diff --git a/src/activities/network/UsbDriveActivity.h b/src/activities/network/UsbDriveActivity.h
+index 9697d0ad3..8a6ba28dc 100644
+--- a/src/activities/network/UsbDriveActivity.h
++++ b/src/activities/network/UsbDriveActivity.h
+@@ -13,6 +13,7 @@ class UsbDriveActivity final : public Activity {
+       : Activity("UsbDrive", renderer, mappedInput) {}
+ 
+   void onEnter() override;
++  bool needsRadio() const override { return true; }
+   void onExit() override;
+   void loop() override;
+   void render(RenderLock&&) override;
+diff --git a/src/activities/network/WifiSelectionActivity.h b/src/activities/network/WifiSelectionActivity.h
+index 1d28e4629..8948c1010 100644
+--- a/src/activities/network/WifiSelectionActivity.h
++++ b/src/activities/network/WifiSelectionActivity.h
+@@ -173,6 +173,7 @@ class WifiSelectionActivity final : public Activity {
+   explicit WifiSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool autoConnect = true,
+                                  bool useReaderButtonHints = false);
+   void onEnter() override;
++  bool needsRadio() const override { return true; }
+   void onExit() override;
+   void loop() override;
+   void render(RenderLock&&) override;
+diff --git a/src/activities/reader/KOReaderSyncActivity.h b/src/activities/reader/KOReaderSyncActivity.h
+index 8a1b47c66..f5116532f 100644
+--- a/src/activities/reader/KOReaderSyncActivity.h
++++ b/src/activities/reader/KOReaderSyncActivity.h
+@@ -79,6 +79,7 @@ class KOReaderSyncActivity final : public Activity {
+   static bool sameReadingProgress(float reader, float server);
+ 
+   void onEnter() override;
++  bool needsRadio() const override { return true; }
+   void onExit() override;
+   void loop() override;
+   void render(RenderLock&&) override;
+diff --git a/src/activities/reader/NearbyBookPositionSyncActivity.h b/src/activities/reader/NearbyBookPositionSyncActivity.h
+index e9ce3c9e1..d72d111a1 100644
+--- a/src/activities/reader/NearbyBookPositionSyncActivity.h
++++ b/src/activities/reader/NearbyBookPositionSyncActivity.h
+@@ -26,6 +26,7 @@ class NearbyBookPositionSyncActivity final : public Activity {
+   ~NearbyBookPositionSyncActivity() override;
+ 
+   void onEnter() override;
++  bool needsRadio() const override { return true; }
+   void onExit() override;
+   void loop() override;
+   void render(RenderLock&&) override;
+diff --git a/src/activities/settings/AssetDownloadActivity.h b/src/activities/settings/AssetDownloadActivity.h
+index 37a503df0..c47293878 100644
+--- a/src/activities/settings/AssetDownloadActivity.h
++++ b/src/activities/settings/AssetDownloadActivity.h
+@@ -15,6 +15,7 @@ class AssetDownloadActivity final : public Activity {
+  public:
+   AssetDownloadActivity(GfxRenderer& renderer, MappedInputManager& input, uint32_t payload);
+   void onEnter() override;
++  bool needsRadio() const override { return true; }
+   void onExit() override;
+   void loop() override;
+   void render(RenderLock&&) override;
+diff --git a/src/activities/settings/ClockSyncActivity.h b/src/activities/settings/ClockSyncActivity.h
+index edcbe38a4..ac0e74538 100644
+--- a/src/activities/settings/ClockSyncActivity.h
++++ b/src/activities/settings/ClockSyncActivity.h
+@@ -12,6 +12,7 @@ class ClockSyncActivity final : public Activity {
+       : Activity("ClockSync", renderer, mappedInput) {}
+ 
+   void onEnter() override;
++  bool needsRadio() const override { return true; }
+   void onExit() override;
+   void loop() override;
+   bool skipLoopDelay() override { return true; }
+diff --git a/src/activities/settings/FontDownloadActivity.h b/src/activities/settings/FontDownloadActivity.h
+index 923ffe893..1490d67fd 100644
+--- a/src/activities/settings/FontDownloadActivity.h
++++ b/src/activities/settings/FontDownloadActivity.h
+@@ -45,6 +45,7 @@ class FontDownloadActivity : public Activity {
+   explicit FontDownloadActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
+ 
+   void onEnter() override;
++  bool needsRadio() const override { return true; }
+   void onExit() override;
+   void loop() override;
+   void render(RenderLock&&) override;
+diff --git a/src/activities/settings/KOReaderAuthActivity.h b/src/activities/settings/KOReaderAuthActivity.h
+index f1a8372c0..7c521117d 100644
+--- a/src/activities/settings/KOReaderAuthActivity.h
++++ b/src/activities/settings/KOReaderAuthActivity.h
+@@ -18,6 +18,7 @@ class KOReaderAuthActivity final : public Activity {
+       : Activity("KOReaderAuth", renderer, mappedInput), mode(mode) {}
+ 
+   void onEnter() override;
++  bool needsRadio() const override { return true; }
+   void onExit() override;
+   void loop() override;
+   void render(RenderLock&&) override;
+diff --git a/src/activities/settings/OtaUpdateActivity.h b/src/activities/settings/OtaUpdateActivity.h
+index 7663e0345..7eab63ead 100644
+--- a/src/activities/settings/OtaUpdateActivity.h
++++ b/src/activities/settings/OtaUpdateActivity.h
+@@ -36,6 +36,7 @@ class OtaUpdateActivity : public Activity {
+   explicit OtaUpdateActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
+       : Activity("OtaUpdate", renderer, mappedInput), updater() {}
+   void onEnter() override;
++  bool needsRadio() const override { return true; }
+   void onExit() override;
+   void loop() override;
+   void render(RenderLock&&) override;
+diff --git a/src/activities/settings/PluginHubInstallActivity.h b/src/activities/settings/PluginHubInstallActivity.h
+index 1d7c0e0be..5a7cc3b36 100644
+--- a/src/activities/settings/PluginHubInstallActivity.h
++++ b/src/activities/settings/PluginHubInstallActivity.h
+@@ -9,6 +9,7 @@ class PluginHubInstallActivity final : public CatalogActivity {
+ 
+   static bool isAvailable();
+   void onEnter() override;
++  bool needsRadio() const override { return true; }
+   void loop() override;
+ 
+  private:
+diff --git a/src/activities/settings/SdFirmwareUpdateActivity.h b/src/activities/settings/SdFirmwareUpdateActivity.h
+index e873bd67b..dcf0e1077 100644
+--- a/src/activities/settings/SdFirmwareUpdateActivity.h
++++ b/src/activities/settings/SdFirmwareUpdateActivity.h
+@@ -34,6 +34,7 @@ class SdFirmwareUpdateActivity : public Activity {
+       : Activity("SdFirmwareUpdate", renderer, mappedInput), recoveryMode(recoveryMode) {}
+ 
+   void onEnter() override;
++  bool needsRadio() const override { return true; }
+   void loop() override;
+   void render(RenderLock&&) override;
+   bool preventAutoSleep() override { return state == State::UPDATING || state == State::VALIDATING; }
+diff --git a/src/activities/util/FootballActivity.cpp b/src/activities/util/FootballActivity.cpp
+index ae4ae2d90..2454ada00 100644
+--- a/src/activities/util/FootballActivity.cpp
++++ b/src/activities/util/FootballActivity.cpp
+@@ -15,6 +15,7 @@
+ #include "activities/settings/FontDownloadActivity.h"
+ #include "components/InfoPage.h"
+ #include "components/RefreshQuestion.h"
++#include "components/TopBar.h"
+ #include "components/TouchHeaderBackButton.h"
+ #include "components/icons/listIcons.h"
+ #include "components/icons/markIcons.h"
+@@ -63,7 +64,8 @@ constexpr int COMPARISON_HEIGHT = 40;
+ constexpr int SOURCES_HEIGHT = 38;
+ constexpr size_t ENOUGH_REPORTS = 5;
+ constexpr int64_t DATA_OLD = 3600;
+-constexpr uint32_t PROGRESS_MS = 5000;  // Each repaint costs more than the number is worth
++constexpr uint32_t AFTER_INPUT_MS = 4000;
++constexpr uint32_t PROGRESS_MS = 8000;  // Each repaint costs more than the number is worth
+ constexpr uint32_t NOTICE_MS = 1500;
+ constexpr int BAR_HEIGHT = 5;
+ constexpr int FORM_CELL = 12;
+@@ -121,21 +123,66 @@ void prepareImageDirectory() {
+ void FootballActivity::onEnter() {
+   Activity::onEnter();
+   prepareImageDirectory();
+-  schedule.load();
++  // Still loading when the page is opened again: then it just goes on.
++  checkPending = !keepsWorking();
++  if (checkPending) schedule.load();
+   readMarks.load();
+   showNext();
+   requestUpdate();
+ }
+ 
+ void FootballActivity::onExit() {
+-  schedule.stop();
+-  news.stop();
+-  reports.stop();
++  // Only what belongs to the page is over; the rest goes on loading.
++  view = matchOrigin = View::Fixtures;
++  matchTab = MatchTab::Facts;
++  shownReports.clear();
++  roundPending = matchPending = scorersPending = announce = openedExcerpt = false;
++  notice.clear();
++  noticeUntil = 0;
++  topArticle = topScorer = 0;
++  if (!keepsWorking()) stopWork();
+   panel.close();
+   pager.close();
+   Activity::onExit();
+ }
+ 
++bool FootballActivity::keepsWorking() const {
++  return schedule.busy() || news.busy() || reports.busy() || !archive.empty() || refreshPending || reportPending ||
++         everythingPending || newsPending;
++}
++
++void FootballActivity::workInBackground() {
++  if (!keepsWorking()) return;
++  away = true;
++  pollNetwork();
++  away = false;
++}
++
++void FootballActivity::stopWork() {
++  schedule.stop();
++  news.stop();
++  reports.stop();
++  archive.clear();
++  refreshPending = reportPending = everythingPending = newsPending = false;
++}
++
++// Without opening the page; false when there is nothing to do or no network.
++bool FootballActivity::loadUnseen() {
++  schedule.load();
++  news.load();
++  everythingPending = true;
++  const int64_t last = schedule.lastFetch();
++  const int64_t now = TeamSchedule::localNow();
++  const bool old = last == 0 || now < last || now - last >= DATA_OLD;
++  return !old || schedule.start(true);
++}
++
++void FootballActivity::requestUpdate(const bool immediate) {
++  if (!away) Activity::requestUpdate(immediate);
++}
++
++void FootballActivity::onUserInput() { lastInput = millis(); }
++
+ void FootballActivity::show(const View next) {
+   if (view == next) return;
+   view = next;
+@@ -492,7 +539,11 @@ void FootballActivity::refresh(const bool requestedByUser) {
+   if (requestedByUser && (started || !schedule.busy())) {
+     announce = started;
+     const char* problem = problemText();
+-    showNotice(started ? tr(STR_INFO_REFRESHING) : problem[0] ? problem : tr(STR_INFO_REFRESHED), started ? 0 : NOTICE_MS);
++    if (started) {
++      requestUpdate();  // The bar shows how far it is
++    } else {
++      showNotice(problem[0] ? problem : tr(STR_INFO_REFRESHED), NOTICE_MS);
++    }
+   } else if (started || schedule.problem() != TeamSchedule::Problem::None) {
+     requestUpdate();
+   }
+@@ -513,19 +564,11 @@ void FootballActivity::offerRefresh() {
+     RenderLock lock(*this);
+     news.load();
+   }
+-  queueArchive();
+-  const int64_t now = TeamSchedule::localNow();
+   const int64_t last = schedule.lastFetch();
+-  const bool old = last == 0 || now < last || now - last >= DATA_OLD;
+-  if ((!old && archive.empty()) || !RefreshQuestion::isTime(RefreshQuestion::Page::Football)) {
+-    archive.clear();
+-    return;
+-  }
+-  archive.clear();
+-  RefreshQuestion::ask(menu, RefreshQuestion::Page::Football, last, [this, old] {
++  if (!RefreshQuestion::isTime(RefreshQuestion::Page::Football, last)) return;
++  RefreshQuestion::ask(menu, RefreshQuestion::Page::Football, last, [this] {
+     everythingPending = true;
+-    if (old) refresh(true);
+-    requestUpdate();
++    refresh(true);
+   });
+   requestUpdate();
+ }
+@@ -612,7 +655,7 @@ void FootballActivity::pollNetwork() {
+   if (reportPending && reports.busy() && reports.matchId() != reportMatch.id) {
+     // What the user has opened does not wait for the older matches.
+     const int32_t interrupted = reports.matchId();
+-    reports.stop();
++    if (!reports.breakOff()) return;
+     const auto& matches = schedule.matches();
+     const auto match = std::find_if(matches.begin(), matches.end(), [&](const Match& entry) { return entry.id == interrupted; });
+     if (match != matches.end() && !archive.empty()) archive.insert(archive.begin(), *match);
+@@ -814,6 +857,7 @@ void FootballActivity::loop() {
+   int x = 0;
+   int y = 0;
+   if (!mappedInput.wasScreenTouchDown(x, y)) pollNetwork();
++  if (!isReading() && !menu.isActive() && TopBar::isUsed() && TopBar::networkChanged()) requestUpdate();
+ 
+   if (menu.handleInput(mappedInput, [this] { requestUpdate(); })) return;
+ 
+@@ -869,6 +913,7 @@ void FootballActivity::loop() {
+         showNotice(tr(STR_TEAM_REPORT_SEARCHING), NOTICE_MS);
+       }
+     } else {
++      if (view == View::Fixtures) everythingPending = true;  // With the news and the reports
+       refresh(true);
+     }
+     return;
+@@ -904,26 +949,32 @@ void FootballActivity::showProgress() {
+   }
+   const bool starts = workLeft == 0;
+   workLeft = left;
+-  if (!starts && left > 0 && millis() - progressShownAt < PROGRESS_MS) return;
+-  {
+-    RenderLock lock(*this);
+-    progressShownAt = millis();
+-    if (left == 0) {
+-      progress[0] = '\0';
+-    } else {
+-      const int total = workDone + left;
+-      int length = snprintf(progress, sizeof(progress), tr(STR_TEAM_PROGRESS), workDone, total, workDone * 100 / total);
+-      if (workDone >= 4 && length > 0 && length < static_cast<int>(sizeof(progress))) {
+-        const int seconds = static_cast<int>(static_cast<uint64_t>(millis() - workStarted) * left / workDone / 1000);
+-        length += snprintf(progress + length, sizeof(progress) - length, " · ");
+-        snprintf(progress + length, sizeof(progress) - length,
+-                 seconds < 55 ? tr(STR_NEWS_UNDER_MINUTE) : tr(STR_NEWS_MINUTES), (seconds + 30) / 60);
+-      }
+-    }
+-  }
++  // Painting takes the panel for a moment: never while the user is at it.
++  if (!starts && left > 0 && (millis() - progressShownAt < PROGRESS_MS || millis() - lastInput < AFTER_INPUT_MS)) return;
++  progressShownAt = millis();
+   if (!isReading()) requestUpdate();
+ }
+ 
++// When painting, so that the text and the bar say the same.
++void FootballActivity::updateProgressText() {
++  if (workLeft == 0) {
++    progress[0] = '\0';
++    return;
++  }
++  const int total = workDone + workLeft;
++  int length = snprintf(progress, sizeof(progress), tr(STR_TEAM_PROGRESS), workDone, total, workDone * 100 / total);
++  if (workDone < 4 || length <= 0 || length >= static_cast<int>(sizeof(progress))) return;
++  const int seconds = static_cast<int>(static_cast<uint64_t>(millis() - workStarted) * workLeft / workDone / 1000);
++  length += snprintf(progress + length, sizeof(progress) - length, " · ");
++  if (length >= static_cast<int>(sizeof(progress))) return;
++  snprintf(progress + length, sizeof(progress) - length, seconds < 55 ? tr(STR_NEWS_UNDER_MINUTE) : tr(STR_NEWS_MINUTES),
++           (seconds + 30) / 60);
++}
++
++void FootballActivity::drawLoading(const Rect& area) const {
++  if (progress[0] != '\0') InfoPage::drawFooterProgress(renderer, area, workDone * 100 / std::max(1, workDone + workLeft));
++}
++
+ const char* FootballActivity::statusText() const {
+   return progress[0] != '\0' ? progress : problemText();
+ }
+@@ -1098,7 +1149,8 @@ void FootballActivity::drawNews(const Rect& body) const {
+              static_cast<int>(articles.size()));
+     status = range;
+   }
+-  InfoPage::drawFooter(renderer, body, NEWS_NAMES, status);
++  drawLoading(body);
++  InfoPage::drawFooter(renderer, body, progress[0] != '\0' ? "" : NEWS_NAMES, status);
+ }
+ 
+ // Latest results as letters in cells of equal width, the newest on the right.
+@@ -1194,6 +1246,7 @@ void FootballActivity::drawFixtures(const Rect& body) const {
+              std::min(topRow + visibleRows(), static_cast<int>(matches.size())), static_cast<int>(matches.size()));
+     status = range;
+   }
++  drawLoading(body);
+   InfoPage::drawFooter(renderer, body, sourceText().c_str(), status);
+ }
+ 
+@@ -1280,6 +1333,7 @@ void FootballActivity::drawTable(const Rect& body) const {
+                           own || points);
+     }
+   }
++  drawLoading(body);
+   InfoPage::drawFooter(renderer, body, sourceText().c_str(), statusText());
+ }
+ 
+@@ -1339,6 +1393,7 @@ void FootballActivity::drawRound(const Rect& body) const {
+     InfoPage::drawRight(renderer, SMALL_FONT_ID, timeRight, secondY + inset, running ? tr(STR_TEAM_LIVE) : text, false);
+     top += GAME_ROW_HEIGHT;
+   }
++  drawLoading(body);
+   InfoPage::drawFooter(renderer, body, sourceText().c_str(), statusText());
+ }
+ 
+@@ -1407,6 +1462,7 @@ void FootballActivity::drawScorers(const Rect& body) const {
+     snprintf(status, sizeof(status), "%d–%d / %d", topScorer + 1, last, count);
+     text = status;
+   }
++  drawLoading(body);
+   InfoPage::drawFooter(renderer, body, sourceText().c_str(), text);
+ }
+ 
+@@ -1600,6 +1656,7 @@ void FootballActivity::drawMatch(const Match& match, const Rect& content) const
+     } else if (match.competition == Competition::League) {
+       InfoPage::drawCentered(renderer, SMALL_FONT_ID, content.x, content.width, y, tr(STR_TEAM_FIGURES_LATER), false);
+     }
++    drawLoading(content);
+     InfoPage::drawFooter(renderer, content, figures ? tr(STR_TEAM_FIGURES_SOURCE) : tr(STR_TEAM_MATCH_SOURCE),
+                          statusText());
+     return;
+@@ -1628,6 +1685,7 @@ void FootballActivity::drawMatch(const Match& match, const Rect& content) const
+       for (int dot = y; dot < y + height - 8; dot += 4) renderer.drawPixel(content.x + content.width / 2, dot);
+     }
+   }
++  drawLoading(content);
+   InfoPage::drawFooter(renderer, content, sourceText().c_str(), statusText());
+ }
+ 
+@@ -1722,10 +1780,12 @@ void FootballActivity::drawDuel(const Match& match, const Rect& content) const {
+                         false);
+     y += rowH;
+   }
++  drawLoading(content);
+   InfoPage::drawFooter(renderer, content, sourceText().c_str(), statusText());
+ }
+ 
+ void FootballActivity::render(RenderLock&&) {
++  updateProgressText();
+   if (menu.processRender(renderer, mappedInput)) return;
+   renderer.clearScreen();
+   const Rect header = TouchHeaderBackButton::standardHeaderRect(renderer);
+diff --git a/src/activities/util/FootballActivity.h b/src/activities/util/FootballActivity.h
+index 27ce0e5b7..51dc2466c 100644
+--- a/src/activities/util/FootballActivity.h
++++ b/src/activities/util/FootballActivity.h
+@@ -27,7 +27,13 @@ class FootballActivity final : public Activity {
+   void onExit() override;
+   void loop() override;
+   void render(RenderLock&&) override;
+-  bool preventAutoSleep() override { return schedule.busy() || news.busy() || reports.busy() || !archive.empty(); }
++  bool preventAutoSleep() override { return keepsWorking(); }
++  bool keepsWorking() const override;
++  void workInBackground() override;
++  void stopWork() override;
++  void requestUpdate(bool immediate = false) override;
++  void onUserInput() override;
++  bool loadUnseen();
+ 
+  private:
+   enum class View : uint8_t { Fixtures, Round, Table, Scorers, News, Match, Article };  // The first five are tabs
+@@ -125,6 +131,8 @@ class FootballActivity final : public Activity {
+   bool newsPending = false;
+   static std::string reportName(const MatchReports::Report& report);
+   void showProgress();
++  void updateProgressText();
++  void drawLoading(const Rect& area) const;
+   void queueArchive();
+   void offerRefresh();
+   std::string sourceText() const;
+@@ -137,6 +145,8 @@ class FootballActivity final : public Activity {
+   int workDone = 0;
+   uint32_t workStarted = 0;
+   uint32_t progressShownAt = 0;
++  uint32_t lastInput = 0;
++  bool away = false;  // Another page is on screen
+   char progress[64] = "";
+   bool newsListed = false;     // The list is there, whole texts are still coming
+   bool openedExcerpt = false;  // The article on screen waits for its text
+diff --git a/src/activities/util/MorningActivity.cpp b/src/activities/util/MorningActivity.cpp
+deleted file mode 100644
+index 37e456d4d..000000000
+--- a/src/activities/util/MorningActivity.cpp
++++ /dev/null
+@@ -1,220 +0,0 @@
+-#include "MorningActivity.h"
+-
+-#include <GfxRenderer.h>
+-#include <I18n.h>
+-
+-#include <cstdio>
+-
+-#include "MappedInputManager.h"
+-#include "components/InfoPage.h"
+-#include "components/TouchHeaderBackButton.h"
+-#include "fontIds.h"
+-
+-namespace {
+-constexpr int ROW_HEIGHT = 58;
+-constexpr uint32_t COUNT_REPAINT_MS = 3000;  // Each repaint costs more than the number is worth
+-}  // namespace
+-
+-void MorningActivity::onEnter() {
+-  Activity::onEnter();
+-  paper.load();
+-  paper.holdSaves();
+-  schedule.load();
+-  news.load();
+-  if (wifi.start() == QuietWifi::State::NoNetwork) step = Step::Done;
+-  requestUpdate();
+-}
+-
+-void MorningActivity::onExit() {
+-  weather.stop();
+-  schedule.stop();
+-  reports.stop();
+-  news.stop();
+-  paper.stop();  // Writes what has arrived
+-  wifi.stop();
+-  Activity::onExit();
+-}
+-
+-void MorningActivity::begin(const Step next) {
+-  step = next;
+-  if (next == Step::Done) {
+-    paper.stop();
+-    wifi.stop();
+-    requestUpdate();
+-    return;
+-  }
+-  states[static_cast<size_t>(next) - 1] = State::Running;
+-  bool started = false;
+-  switch (next) {
+-    case Step::Weather:
+-      started = weather.start(true);
+-      break;
+-    case Step::Matches:
+-      started = schedule.start(true);
+-      break;
+-    case Step::ClubNews:
+-      started = news.start(false);
+-      break;
+-    case Step::Paper:
+-      started = paper.startEdition();
+-      break;
+-    case Step::Articles:
+-      for (const auto& part : paper.sections()) {
+-        for (const auto& entry : part.articles) {
+-          if (!entry.complete && !entry.blocked && !entry.link.empty()) ++wanted;
+-          if (!entry.complete && entry.blocked) ++excerpts;
+-        }
+-      }
+-      started = startNextArticle();
+-      if (!started) {
+-        finishStep(true);  // Everything is there already
+-        return;
+-      }
+-      break;
+-    default:
+-      break;
+-  }
+-  if (!started) finishStep(false);
+-  requestUpdate();
+-}
+-
+-void MorningActivity::finishStep(const bool succeeded) {
+-  states[static_cast<size_t>(step) - 1] = succeeded ? State::Ready : State::Failed;
+-  begin(static_cast<Step>(static_cast<int>(step) + 1));
+-}
+-
+-bool MorningActivity::startNextArticle() {
+-  const auto& sections = paper.sections();
+-  for (; section < sections.size(); ++section, article = 0) {
+-    while (article < sections[section].articles.size()) {
+-      const auto& entry = sections[section].articles[article++];
+-      if (!entry.complete && !entry.blocked && paper.startArticle(entry)) return true;
+-    }
+-  }
+-  return false;
+-}
+-
+-void MorningActivity::pollStep() {
+-  switch (step) {
+-    case Step::Joining: {
+-      const auto state = wifi.poll();
+-      if (state == QuietWifi::State::Joining) return;
+-      connected = state == QuietWifi::State::Ready;
+-      begin(connected ? Step::Weather : Step::Done);
+-      return;
+-    }
+-    case Step::Weather:
+-      if (weather.poll(true) == HomeWeather::Event::Repaint) finishStep(weather.problem() == HomeWeather::Problem::None);
+-      return;
+-    case Step::Matches:
+-      if (reports.busy()) {
+-        if (reports.poll()) finishStep(true);
+-        return;
+-      }
+-      if (!schedule.poll()) return;
+-      schedule.finishRefresh();
+-      // The report of the last match belongs to the edition.
+-      if (const auto* last = schedule.lastPlayed()) {
+-        if (MatchReports::isWorthSearching(*last) && MatchReports::load(last->id).size() < 2 &&
+-            reports.start(*last, schedule.clubNameOf(*last, true), schedule.clubNameOf(*last, false))) {
+-          return;
+-        }
+-      }
+-      finishStep(schedule.problem() == TeamSchedule::Problem::None);
+-      return;
+-    case Step::ClubNews:
+-      if (!news.poll()) return;
+-      news.finishLoading();
+-      if (!news.busy()) finishStep(news.problem() == NewsFeed::Problem::None);
+-      return;
+-    case Step::Paper: {
+-      const auto event = paper.poll();
+-      if (event != Newspaper::Event::Edition) return;
+-      paper.finish(event);
+-      finishStep(paper.problem() == Newspaper::Problem::None);
+-      return;
+-    }
+-    case Step::Articles: {
+-      const auto event = paper.poll();
+-      if (event != Newspaper::Event::Article) return;
+-      paper.finish(event);
+-      if (paper.outcome() != ArticleReader::Outcome::Complete) ++excerpts;
+-      {
+-        RenderLock lock(*this);
+-        ++loaded;
+-      }
+-      if (!startNextArticle()) {
+-        finishStep(true);
+-      } else if (millis() - shownAt >= COUNT_REPAINT_MS) {
+-        shownAt = millis();
+-        requestUpdate();
+-      }
+-      return;
+-    }
+-    case Step::Done:
+-      return;
+-  }
+-}
+-
+-void MorningActivity::loop() {
+-  if (TouchHeaderBackButton::wasTapped(mappedInput, TouchHeaderBackButton::standardHeaderRect(renderer)) ||
+-      mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+-    finish();
+-    return;
+-  }
+-  int x = 0;
+-  int y = 0;
+-  if (step == Step::Done && mappedInput.wasScreenTapped(x, y)) {
+-    finish();
+-    return;
+-  }
+-  if (!mappedInput.wasScreenTouchDown(x, y)) pollStep();
+-}
+-
+-void MorningActivity::render(RenderLock&&) {
+-  renderer.clearScreen();
+-  TouchHeaderBackButton::drawCentered(renderer, TouchHeaderBackButton::standardHeaderRect(renderer), tr(STR_MORNING));
+-  const Rect content = InfoPage::contentRect(renderer);
+-  const int textH = renderer.getLineHeight(UI_10_FONT_ID);
+-  const int smallH = renderer.getLineHeight(SMALL_FONT_ID);
+-  const char* labels[ROWS] = {tr(STR_MORNING_WEATHER), tr(STR_MORNING_MATCHES), tr(STR_MORNING_CLUB), tr(STR_NEWSPAPER),
+-                              tr(STR_MORNING_ARTICLES)};
+-  for (int i = 0; i < ROWS; ++i) {
+-    const int top = content.y + i * ROW_HEIGHT;
+-    if (i > 0) InfoPage::drawDottedRow(renderer, content.x, top, content.width);
+-    const State state = states[static_cast<size_t>(i)];
+-    renderer.drawText(UI_10_FONT_ID, content.x, top + (ROW_HEIGHT - textH) / 2, labels[i], true,
+-                      state == State::Running ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+-    char text[32] = "";
+-    if (i == ROWS - 1 && wanted > 0 && state != State::Waiting) {
+-      snprintf(text, sizeof(text), tr(STR_MORNING_COUNT), loaded, wanted);
+-    } else if (state != State::Waiting) {
+-      snprintf(text, sizeof(text), "%s",
+-               state == State::Running ? tr(STR_MORNING_RUNNING)
+-               : state == State::Ready ? tr(STR_MORNING_READY)
+-                                       : tr(STR_MORNING_FAILED));
+-    }
+-    InfoPage::drawRight(renderer, SMALL_FONT_ID, content.x + content.width, top + (ROW_HEIGHT - smallH) / 2, text,
+-                        state == State::Ready);
+-  }
+-  const int below = content.y + ROWS * ROW_HEIGHT + 30;
+-  const auto line = [&](const int index, const char* text, const bool bold) {
+-    InfoPage::drawCentered(renderer, bold ? UI_10_FONT_ID : SMALL_FONT_ID, content.x, content.width,
+-                           below + index * (textH + 8), text, bold);
+-  };
+-  if (step == Step::Joining) {
+-    line(0, tr(STR_NETWORKS_JOINING), false);
+-  } else if (step != Step::Done) {
+-    line(0, tr(STR_MORNING_HINT), false);
+-  } else if (!connected) {
+-    line(0, tr(STR_WEATHER_NO_CONNECTION), true);
+-  } else {
+-    line(0, tr(STR_MORNING_DONE), true);
+-    if (excerpts > 0) {
+-      char text[64];
+-      snprintf(text, sizeof(text), tr(STR_MORNING_EXCERPTS), excerpts);
+-      line(1, text, false);
+-    }
+-  }
+-  renderer.displayBuffer();
+-}
+diff --git a/src/activities/util/MorningActivity.h b/src/activities/util/MorningActivity.h
+deleted file mode 100644
+index 6e3fdeb40..000000000
+--- a/src/activities/util/MorningActivity.h
++++ /dev/null
+@@ -1,55 +0,0 @@
+-#pragma once
+-
+-#include <array>
+-#include <string>
+-
+-#include "activities/Activity.h"
+-#include "components/themes/BaseTheme.h"
+-#include "network/HomeWeather.h"
+-#include "network/MatchReports.h"
+-#include "network/NewsFeed.h"
+-#include "network/Newspaper.h"
+-#include "network/QuietWifi.h"
+-#include "network/TeamSchedule.h"
+-
+-// Loads everything for a day without Wi-Fi in one go: weather, matches, club
+-// news, the newspaper and the whole text of each of its articles. One
+-// connection serves all of it and is closed at the end.
+-class MorningActivity final : public Activity {
+- public:
+-  MorningActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
+-      : Activity("Morning", renderer, mappedInput), weather(HomeWeather::shared()) {}
+-
+-  void onEnter() override;
+-  void onExit() override;
+-  void loop() override;
+-  void render(RenderLock&&) override;
+-  bool preventAutoSleep() override { return step != Step::Done; }
+-
+- private:
+-  enum class Step : uint8_t { Joining, Weather, Matches, ClubNews, Paper, Articles, Done };
+-  enum class State : uint8_t { Waiting, Running, Ready, Failed };
+-  static constexpr int ROWS = 5;  // Weather to Articles
+-
+-  void begin(Step next);
+-  void finishStep(bool succeeded);
+-  void pollStep();
+-  // The next article without its whole text; false when there is none.
+-  bool startNextArticle();
+-
+-  HomeWeather& weather;
+-  TeamSchedule schedule;
+-  NewsFeed news;
+-  MatchReports reports;
+-  Newspaper paper;
+-  QuietWifi wifi;
+-  Step step = Step::Joining;
+-  std::array<State, ROWS> states{};
+-  bool connected = false;
+-  size_t section = 0;
+-  size_t article = 0;
+-  int wanted = 0;
+-  int loaded = 0;
+-  int excerpts = 0;
+-  uint32_t shownAt = 0;
+-};
+diff --git a/src/activities/util/NewspaperActivity.cpp b/src/activities/util/NewspaperActivity.cpp
+index cef23feb7..0a7f72cb4 100644
+--- a/src/activities/util/NewspaperActivity.cpp
++++ b/src/activities/util/NewspaperActivity.cpp
+@@ -7,11 +7,12 @@
+ #include <cstdio>
+ 
+ #include "MappedInputManager.h"
+-#include "MorningActivity.h"
++#include "FootballActivity.h"
+ #include "SavedArticlesActivity.h"
+ #include "activities/settings/FontDownloadActivity.h"
+ #include "components/InfoPage.h"
+ #include "components/RefreshQuestion.h"
++#include "components/TopBar.h"
+ #include "components/TouchHeaderBackButton.h"
+ #include "components/UiAppHelpers.h"
+ #include "components/UITheme.h"
+@@ -25,7 +26,9 @@
+ namespace {
+ constexpr int TABS_HEIGHT = 40;
+ constexpr int SAVED_TAB = 44;
+-constexpr uint32_t PROGRESS_REPAINT_MS = 5000;
++constexpr uint32_t PROGRESS_REPAINT_MS = 8000;
++constexpr uint32_t FIRST_REPAINT_MS = 2000;  // Nothing else to see yet
++constexpr uint32_t AFTER_INPUT_MS = 4000;
+ 
+ // Six names have to fit side by side; the source list keeps the long ones.
+ const char* shortName(const std::string& section) {
+@@ -56,13 +59,25 @@ void drawLock(const GfxRenderer& renderer, const int x, const int y) {
+ 
+ void NewspaperActivity::onEnter() {
+   Activity::onEnter();
+-  paper.load();
++  // Still loading when the page is opened again: then it just goes on.
++  checkPending = !paper->busy();
++  if (checkPending) paper->load();
+   saved.load();
+   requestUpdate();
+ }
+ 
+ void NewspaperActivity::onExit() {
+-  paper.stop();
++  if (parked) {
++    paper->stop();
++    paper = std::move(parked);
++  }
++  paper->cancelArticle();
++  shownDay.clear();
++  notice.clear();
++  noticeUntil = 0;
++  tab = topRow = 0;
++  reading = articleLoading = announce = false;
++  if (!paper->busy()) paper->stop();
+   panel.close();
+   pager.close();
+   Activity::onExit();
+@@ -78,19 +93,15 @@ void NewspaperActivity::showNotice(const char* text, const uint32_t milliseconds
+ }
+ 
+ void NewspaperActivity::refresh(const bool requestedByUser) {
+-  if (requestedByUser && paper.isFilling()) {
++  if (requestedByUser && paper->isFilling()) {
+     showNotice(tr(STR_NEWS_STILL_FILLING), NOTICE_MS);
+     return;
+   }
+-  if (paper.isLoadingEdition()) {
+-    announce = true;
+-    showNotice(tr(STR_INFO_REFRESHING), 0);
+-    return;
+-  }
+-  const bool started = paper.startEdition();
++  if (paper->isLoadingEdition()) return;  // The bar shows how far it is
++  const bool started = paper->startEdition();
+   announce = requestedByUser && started;
+-  if (requestedByUser) {
+-    showNotice(started ? tr(STR_INFO_REFRESHING) : statusText().c_str(), started ? 0 : NOTICE_MS);
++  if (requestedByUser && !started) {
++    showNotice(statusText().c_str(), NOTICE_MS);
+   } else {
+     requestUpdate();
+   }
+@@ -98,47 +109,60 @@ void NewspaperActivity::refresh(const bool requestedByUser) {
+ 
+ // Asks before anything is loaded, at most once an hour.
+ void NewspaperActivity::offerRefresh() {
+-  const bool old = paper.isOld();
+-  if ((!old && !paper.hasGaps()) || !RefreshQuestion::isTime(RefreshQuestion::Page::Newspaper)) return;
+-  RefreshQuestion::ask(menu, RefreshQuestion::Page::Newspaper, paper.fetchedAt(), [this, old] {
+-    if (old) {
+-      refresh(true);
+-    } else if (paper.fill()) {
+-      requestUpdate();
+-    } else {
+-      showNotice(statusText().c_str(), NOTICE_MS);
+-    }
+-  });
++  if (!RefreshQuestion::isTime(RefreshQuestion::Page::Newspaper, paper->fetchedAt())) return;
++  RefreshQuestion::ask(menu, RefreshQuestion::Page::Newspaper, paper->fetchedAt(), [this] { refresh(true); });
+   requestUpdate();
+ }
+ 
++void NewspaperActivity::workInBackground() {
++  (parked ? parked : paper)->advance();
++}
++
++void NewspaperActivity::stopWork() {
++  if (parked) parked->stop();
++  paper->stop();
++}
++
++void NewspaperActivity::onUserInput() { lastInput = millis(); }
++
++// Painting takes the panel for a moment: never while the user is at it.
++bool NewspaperActivity::mayShowProgress() {
++  if (reading || millis() - lastInput < AFTER_INPUT_MS) return false;
++  if (millis() - progressShownAt < (paper->hasEdition() ? PROGRESS_REPAINT_MS : FIRST_REPAINT_MS)) return false;
++  progressShownAt = millis();
++  return true;
++}
++
+ void NewspaperActivity::pollNetwork() {
+-  const auto event = paper.poll();
++  if (parked) parked->advance();
++  const auto event = paper->poll();
+   if (event == Newspaper::Event::None) return;
+   if (event == Newspaper::Event::Progress) {
+-    // The pages with an edition stay as they are: each repaint would flicker.
+-    if (!paper.hasEdition()) requestUpdate();
++    if (mayShowProgress()) requestUpdate();
+     return;
+   }
+   bool filling = false;
+   {
+     RenderLock lock(*this);  // The lists must not be painted while they are replaced
+-    paper.finish(event);
++    paper->finish(event);
+     tab = std::clamp(tab, 0, tabCount() - 1);
+     if (event == Newspaper::Event::Edition) {
+       topRow = 0;
+-      if (paper.problem() == Newspaper::Problem::None) filling = paper.fill();
++      if (paper->problem() == Newspaper::Problem::None) filling = paper->fill();
+     }
+   }
+   if (event == Newspaper::Event::Article) {
+     const Article* article = reading && articleLoading ? openedArticle() : nullptr;
+-    if (!article || article->link != paper.loadedLink()) {
++    if (!article || article->link != paper->loadedLink()) {
+       // One of the many: only the count below the list changes.
+-      const bool ended = !paper.isFilling();
+-      if (!reading && (ended || millis() - progressShownAt >= PROGRESS_REPAINT_MS)) {
+-        progressShownAt = millis();
+-        requestUpdate();
++      const bool ended = !paper->isFilling();
++      if (ended && !reading) {
++        char done[48];
++        snprintf(done, sizeof(done), tr(STR_NEWS_ALL_LOADED), paper->completeArticles());
++        showNotice(done, NOTICE_MS);
++        return;
+       }
++      if (mayShowProgress()) requestUpdate();
+       return;
+     }
+     articleLoading = false;
+@@ -149,9 +173,12 @@ void NewspaperActivity::pollNetwork() {
+     requestUpdate();
+     return;
+   }
+-  if (announce) {
++  if (filling) {
++    announce = false;  // The bar goes on with the articles
++    if (!reading) requestUpdate();
++  } else if (announce) {
+     announce = false;
+-    const bool failed = paper.problem() != Newspaper::Problem::None;
++    const bool failed = paper->problem() != Newspaper::Problem::None;
+     showNotice(failed ? statusText().c_str() : tr(STR_INFO_REFRESHED), NOTICE_MS);
+   } else if (!reading) {
+     requestUpdate();
+@@ -159,7 +186,7 @@ void NewspaperActivity::pollNetwork() {
+ }
+ 
+ const Newspaper::Article* NewspaperActivity::openedArticle() const {
+-  for (const auto& section : paper.sections()) {
++  for (const auto& section : paper->sections()) {
+     for (const auto& article : section.articles) {
+       if (article.title == openedTitle && article.link == openedLink) return &article;
+     }
+@@ -170,22 +197,22 @@ const Newspaper::Article* NewspaperActivity::openedArticle() const {
+ // Why there is no more than the excerpt.
+ std::string NewspaperActivity::excerptNote() const {
+   using Outcome = ArticleReader::Outcome;
+-  if (paper.problem() == Newspaper::Problem::NoConnection) return tr(STR_WEATHER_NO_CONNECTION);
+-  switch (paper.outcome()) {
++  if (paper->problem() == Newspaper::Problem::NoConnection) return tr(STR_WEATHER_NO_CONNECTION);
++  switch (paper->outcome()) {
+     case Outcome::Paid:
+       return tr(STR_NEWS_PAID);
+     case Outcome::Wall:
+       return tr(STR_NEWS_WALL);
+     case Outcome::Refused:
+-      return std::string(tr(STR_NEWS_REFUSED)) + " (" + std::to_string(paper.httpStatus()) +
+-             (paper.failure().empty() ? "" : ": " + paper.failure()) + ")";
++      return std::string(tr(STR_NEWS_REFUSED)) + " (" + std::to_string(paper->httpStatus()) +
++             (paper->failure().empty() ? "" : ": " + paper->failure()) + ")";
+     case Outcome::Failed:
+-      return std::string(tr(STR_NEWS_NOT_LOADED)) + " (" + paper.failure() + ")";
++      return std::string(tr(STR_NEWS_NOT_LOADED)) + " (" + paper->failure() + ")";
+     default:
+       break;
+   }
+   char text[96];
+-  snprintf(text, sizeof(text), "%s (%u KB)", tr(STR_NEWS_EXCERPT_ONLY), static_cast<unsigned>(paper.pageBytes() / 1024));
++  snprintf(text, sizeof(text), "%s (%u KB)", tr(STR_NEWS_EXCERPT_ONLY), static_cast<unsigned>(paper->pageBytes() / 1024));
+   return text;
+ }
+ 
+@@ -221,13 +248,13 @@ void NewspaperActivity::showText(const Article& article, const std::string& note
+ }
+ 
+ void NewspaperActivity::openArticle(const int section, const int index) {
+-  if (section < 0 || section >= static_cast<int>(paper.sections().size())) return;
+-  const auto& articles = paper.sections()[section].articles;
++  if (section < 0 || section >= static_cast<int>(paper->sections().size())) return;
++  const auto& articles = paper->sections()[section].articles;
+   if (index < 0 || index >= static_cast<int>(articles.size())) return;
+   const Article& article = articles[index];
+   {
+     RenderLock lock(*this);
+-    paper.markRead(section, index);
++    paper->markRead(section, index);
+     openedLink = article.link;
+     openedTitle = article.title;
+     openedSource = article.source;
+@@ -239,7 +266,7 @@ void NewspaperActivity::openArticle(const int section, const int index) {
+ void NewspaperActivity::loadPage(const Article& article, const bool requestedByUser) {
+   // Known to be closed: the reload button tries it again.
+   const bool closed = article.blocked && !requestedByUser;
+-  articleLoading = !article.complete && !closed && paper.startArticle(article);
++  articleLoading = !article.complete && !closed && paper->startArticle(article);
+   const bool loading = articleLoading;
+   showText(article, article.complete       ? ""
+                     : loading              ? tr(STR_NEWS_LOADING_ARTICLE)
+@@ -256,7 +283,7 @@ bool NewspaperActivity::canReload() const {
+ }
+ 
+ void NewspaperActivity::closeArticle() {
+-  paper.cancelArticle();
++  paper->cancelArticle();
+   RenderLock lock(*this);
+   articleLoading = false;
+   reading = false;
+@@ -284,7 +311,7 @@ Rect NewspaperActivity::tabRect(const int index) const {
+ }
+ 
+ const char* NewspaperActivity::tabName(const int index) const {
+-  return index == 0 ? tr(STR_NEWS_FRONT) : shortName(paper.sections()[index - 1].name);
++  return index == 0 ? tr(STR_NEWS_FRONT) : shortName(paper->sections()[index - 1].name);
+ }
+ 
+ // Behind the sections: the articles that the user has marked.
+@@ -317,11 +344,20 @@ std::string NewspaperActivity::dayLabel(const std::string& day) {
+ 
+ // Editions of the last days; an empty day is the current one.
+ void NewspaperActivity::openDay(const std::string& day) {
+-  paper.stop();
++  if (!shownDay.empty()) paper->stop();
+   {
+     RenderLock lock(*this);
++    // The edition of today goes on loading meanwhile.
++    if (shownDay.empty() && !day.empty()) {
++      parked = std::move(paper);
++      paper = std::make_unique<Newspaper>();
++    }
+     shownDay = day;
+-    paper.load(day);
++    if (day.empty() && parked) {
++      paper = std::move(parked);
++    } else {
++      paper->load(day);
++    }
+     tab = topRow = 0;
+   }
+   requestUpdate();
+@@ -342,9 +378,9 @@ void NewspaperActivity::chooseDay() {
+ }
+ 
+ int NewspaperActivity::frontSections() const {
+-  const auto& sections = paper.sections();
++  const auto& sections = paper->sections();
+   return static_cast<int>(std::count_if(sections.begin(), sections.end(), [this](const Newspaper::Section& section) {
+-    return paper.isOnFront(section.name);
++    return paper->isOnFront(section.name);
+   }));
+ }
+ 
+@@ -356,14 +392,22 @@ Rect NewspaperActivity::morningRect() const {
+               renderer.getScreenHeight() - top};
+ }
+ 
+-void NewspaperActivity::openMorning() {
+-  paper.stop();
+-  startActivityForResult(std::make_unique<MorningActivity>(renderer, mappedInput), [this](const ActivityResult&) {
+-    RenderLock lock(*this);
+-    paper.load();
+-    tab = std::clamp(tab, 0, tabCount() - 1);
++// For reading without Wi-Fi: all articles, and everything about Eintracht.
++void NewspaperActivity::loadEverything() {
++  if (!paper->hasGaps() && !paper->isOld()) {
++    showNotice(tr(STR_NEWS_COMPLETE), NOTICE_MS);
++  } else if (paper->isOld()) {
++    refresh(true);
++  } else if (paper->fill()) {
+     requestUpdate();
+-  });
++  } else {
++    showNotice(statusText().c_str(), NOTICE_MS);
++    return;
++  }
++  if (!activityManager.isWorking("Football")) {
++    auto football = std::make_unique<FootballActivity>(renderer, mappedInput);
++    if (football->loadUnseen()) activityManager.keepWorking(std::move(football));
++  }
+ }
+ 
+ Rect NewspaperActivity::bodyRect() const {
+@@ -410,7 +454,7 @@ void NewspaperActivity::scrollPage(const int direction) {
+     return;
+   }
+   // Behind the last page comes the next section, as in a printed paper.
+-  const int count = static_cast<int>(paper.sections()[tab - 1].articles.size());
++  const int count = static_cast<int>(paper->sections()[tab - 1].articles.size());
+   const int target = topRow + direction * listRows();
+   if (target < 0 || target >= std::max(1, count)) {
+     openTab(tab + direction);
+@@ -437,8 +481,8 @@ void NewspaperActivity::handleTap(const int x, const int y) {
+   const Rect body = bodyRect();
+   if (y < body.y) return;
+   const Rect morning = morningRect();
+-  if (tab == 0 && shownDay.empty() && paper.hasEdition() && x >= morning.x && y >= morning.y) {
+-    openMorning();
++  if (tab == 0 && shownDay.empty() && paper->hasEdition() && x >= morning.x && y >= morning.y) {
++    if (!paper->busy()) loadEverything();
+     return;
+   }
+   if (tab > 0) {
+@@ -471,6 +515,7 @@ void NewspaperActivity::loop() {
+   int x = 0;
+   int y = 0;
+   if (!mappedInput.wasScreenTouchDown(x, y)) pollNetwork();
++  if (!reading && !menu.isActive() && TopBar::isUsed() && TopBar::networkChanged()) requestUpdate();
+ 
+   if (menu.handleInput(mappedInput, [this] { requestUpdate(); })) return;
+ 
+@@ -542,23 +587,22 @@ void NewspaperActivity::loop() {
+ }
+ 
+ std::string NewspaperActivity::statusText() const {
+-  if (paper.isLoadingEdition()) {
+-    if (paper.loadedSources() == 0) return tr(STR_INFO_REFRESHING);
+-    char text[48];
+-    snprintf(text, sizeof(text), tr(STR_NEWS_PROGRESS), std::min(paper.loadedSources() + 1, paper.sourceCount()), paper.sourceCount());
++  if (paper->isLoadingEdition()) {
++    if (paper->loadedSources() == 0) return tr(STR_NETWORKS_JOINING);
++    char text[64];
++    snprintf(text, sizeof(text), tr(STR_NEWS_PROGRESS), paper->loadedSources(), paper->sourceCount(), paper->percent());
+     return text;
+   }
+-  if (paper.isFilling()) {
+-    const int seconds = paper.secondsLeft();
++  if (paper->isFilling()) {
++    const int seconds = paper->secondsLeft();
+     char text[64];
+-    snprintf(text, sizeof(text), tr(STR_NEWS_FILLING), paper.filled(), paper.toFill(),
+-             paper.filled() * 100 / paper.toFill());
++    snprintf(text, sizeof(text), tr(STR_NEWS_FILLING), paper->filled(), paper->toFill(), paper->percent());
+     if (seconds == 0) return text;
+     char rest[24];
+     snprintf(rest, sizeof(rest), seconds < 55 ? tr(STR_NEWS_UNDER_MINUTE) : tr(STR_NEWS_MINUTES), (seconds + 30) / 60);
+     return std::string(text) + " · " + rest;
+   }
+-  switch (paper.problem()) {
++  switch (paper->problem()) {
+     case Newspaper::Problem::NoNetwork:
+       return tr(STR_WEATHER_NO_NETWORK);
+     case Newspaper::Problem::NoConnection:
+@@ -568,9 +612,9 @@ std::string NewspaperActivity::statusText() const {
+     case Newspaper::Problem::None:
+       break;
+   }
+-  if (paper.missing().empty()) return "";
++  if (paper->missing().empty()) return "";
+   char text[96];
+-  snprintf(text, sizeof(text), tr(STR_NEWS_MISSING), paper.missing().c_str());
++  snprintf(text, sizeof(text), tr(STR_NEWS_MISSING), paper->missing().c_str());
+   return text;
+ }
+ 
+@@ -606,7 +650,7 @@ void NewspaperActivity::drawTitle(const Article& article, const Rect& row, const
+ }
+ 
+ void NewspaperActivity::drawFront() const {
+-  const auto& sections = paper.sections();
++  const auto& sections = paper->sections();
+   for (size_t s = 0; s < static_cast<size_t>(frontSections()); ++s) {
+     const Rect rect = sectionRect(static_cast<int>(s));
+     const int labelY = rect.y + (SECTION_LABEL_HEIGHT - renderer.getLineHeight(SMALL_FONT_ID)) / 2;
+@@ -641,11 +685,13 @@ void NewspaperActivity::drawSection(const Newspaper::Section& section) const {
+ }
+ 
+ void NewspaperActivity::drawStatus() const {
+-  const std::string time = shortTime(paper.fetchedAt());
++  const std::string time = shortTime(paper->fetchedAt());
+   std::string right = statusText();
+-  if (right.empty() && tab == 0 && shownDay.empty()) right = std::string(tr(STR_MORNING_LOAD)) + " ›";
++  if (right.empty() && tab == 0 && shownDay.empty()) {
++    right = paper->hasGaps() ? std::string(tr(STR_MORNING_LOAD)) + " ›" : tr(STR_NEWS_COMPLETE);
++  }
+   if (right.empty() && tab > 0) {
+-    const int count = static_cast<int>(paper.sections()[tab - 1].articles.size());
++    const int count = static_cast<int>(paper->sections()[tab - 1].articles.size());
+     char range[32];
+     snprintf(range, sizeof(range), "%d–%d / %d", std::min(topRow + 1, count), std::min(topRow + listRows(), count), count);
+     right = range;
+@@ -657,6 +703,7 @@ void NewspaperActivity::drawStatus() const {
+     left = asOf;
+   }
+   const Rect body = bodyRect();
++  if (paper->isLoadingEdition() || paper->isFilling()) InfoPage::drawFooterProgress(renderer, body, paper->percent());
+   const int space = body.width - renderer.getTextWidth(SMALL_FONT_ID, left.c_str()) - 20;
+   InfoPage::drawFooter(renderer, body, left.c_str(), renderer.truncatedText(SMALL_FONT_ID, right.c_str(), space).c_str());
+ }
+@@ -699,13 +746,19 @@ void NewspaperActivity::render(RenderLock&&) {
+   drawLucideIcon(renderer, icon_bookmark_24, mark.x + mark.width - 28, mark.y + (mark.height - 24) / 2);
+   const Rect content = InfoPage::contentRect(renderer);
+   renderer.drawLine(content.x, tabRect(0).y + TABS_HEIGHT, content.x + content.width - 1, tabRect(0).y + TABS_HEIGHT);
+-  if (!paper.hasEdition()) {
++  if (!paper->hasEdition()) {
+     InfoPage::drawMessage(renderer, statusText().c_str());
++    if (paper->isLoadingEdition()) {
++      const int width = content.width * 2 / 3;
++      const int y = renderer.getScreenHeight() / 2 + 40;
++      InfoPage::drawProgress(renderer, content.x + (content.width - width) / 2, y, width, paper->percent());
++      InfoPage::drawCentered(renderer, SMALL_FONT_ID, content.x, content.width, y + 18, paper->currentSource(), false);
++    }
+   } else {
+     if (tab == 0) {
+       drawFront();
+     } else {
+-      drawSection(paper.sections()[tab - 1]);
++      drawSection(paper->sections()[tab - 1]);
+     }
+     drawStatus();
+   }
+diff --git a/src/activities/util/NewspaperActivity.h b/src/activities/util/NewspaperActivity.h
+index 8f7c5005d..248eff074 100644
+--- a/src/activities/util/NewspaperActivity.h
++++ b/src/activities/util/NewspaperActivity.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include <memory>
+ #include <string>
+ 
+ #include "activities/Activity.h"
+@@ -21,7 +22,11 @@ class NewspaperActivity final : public Activity {
+   void onExit() override;
+   void loop() override;
+   void render(RenderLock&&) override;
+-  bool preventAutoSleep() override { return paper.busy(); }
++  bool preventAutoSleep() override { return keepsWorking(); }
++  bool keepsWorking() const override { return paper->busy() || (parked && parked->busy()); }
++  void workInBackground() override;
++  void stopWork() override;
++  void onUserInput() override;
+ 
+  private:
+   using Article = Newspaper::Article;
+@@ -45,7 +50,7 @@ class NewspaperActivity final : public Activity {
+   const Article* openedArticle() const;
+   void showNotice(const char* text, uint32_t milliseconds);
+ 
+-  int tabCount() const { return 1 + static_cast<int>(paper.sections().size()); }
++  int tabCount() const { return 1 + static_cast<int>(paper->sections().size()); }
+   Rect tabRect(int index) const;
+   const char* tabName(int index) const;
+   Rect bodyRect() const;
+@@ -60,7 +65,8 @@ class NewspaperActivity final : public Activity {
+   void openDay(const std::string& day);
+   void chooseDay();
+   void offerRefresh();
+-  void openMorning();
++  void loadEverything();
++  bool mayShowProgress();
+   int headlineRows() const;
+ 
+   void drawFront() const;
+@@ -69,7 +75,8 @@ class NewspaperActivity final : public Activity {
+   void drawStatus() const;
+   std::string statusText() const;
+ 
+-  Newspaper paper;
++  std::unique_ptr<Newspaper> paper = std::make_unique<Newspaper>();
++  std::unique_ptr<Newspaper> parked;  // Today's, while an earlier one is open
+   std::string shownDay;  // Empty for the current edition
+   OptionPopup menu;
+   SavedArticles saved;
+@@ -80,6 +87,7 @@ class NewspaperActivity final : public Activity {
+   bool reading = false;
+   bool articleLoading = false;
+   uint32_t progressShownAt = 0;
++  uint32_t lastInput = 0;
+   std::string openedLink;
+   std::string openedTitle;
+   std::string openedSource;
+diff --git a/src/activities/util/WikipediaActivity.cpp b/src/activities/util/WikipediaActivity.cpp
+index 3bdde0878..a71397701 100644
+--- a/src/activities/util/WikipediaActivity.cpp
++++ b/src/activities/util/WikipediaActivity.cpp
+@@ -25,6 +25,7 @@
+ #include "components/icons/libraryIcons.h"
+ #include "components/icons/listIcons.h"
+ #include "fontIds.h"
++#include "network/BackgroundStep.h"
+ #include "network/WifiUtils.h"
+ #include "network/WikipediaApi.h"
+ #include "util/ArticleStyle.h"
+@@ -294,7 +295,7 @@ void WikipediaActivity::back() {
+ void WikipediaActivity::loop() {
+   if (requestPending) {
+     const auto joined = wifi.poll();
+-    if (joined == QuietWifi::State::Joining) {
++    if (joined == QuietWifi::State::Joining || (joined == QuietWifi::State::Ready && !BackgroundStep::claim())) {
+       if (TouchHeaderBackButton::wasTapped(mappedInput, headerRect()) ||
+           mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+         requestPending = false;
+diff --git a/src/components/CoverGridHomeUi.cpp b/src/components/CoverGridHomeUi.cpp
+index 8f385dade..4b34df13d 100644
+--- a/src/components/CoverGridHomeUi.cpp
++++ b/src/components/CoverGridHomeUi.cpp
+@@ -17,9 +17,7 @@
+ #include "components/icons/globeIcon.h"
+ #include "components/icons/newsIcon.h"
+ #include "components/icons/listIcons.h"
+-#include "components/icons/networkIcons.h"
+ #include "components/icons/readingStatsIcons.h"
+-#include "network/NetworkState.h"
+ 
+ namespace fui = freeink::ui;
+ namespace {
+@@ -47,14 +45,7 @@ void drawTabIcon(const GfxRenderer& renderer, const HomeTab tab, const int x, co
+     case HomeTab::Football:
+       return drawLucideIcon(renderer, icon_football_32, x, y);
+     case HomeTab::Networks:
+-      switch (NetworkState::current()) {
+-        case NetworkState::Kind::Wifi:
+-          return drawLucideIcon(renderer, icon_wifi_32, x, y);
+-        case NetworkState::Kind::Hotspot:
+-          return drawLucideIcon(renderer, icon_smartphone_signal_32, x, y);
+-        default:
+-          return drawLucideIcon(renderer, icon_wifi_off_32, x, y);
+-      }
++      return drawLucideIcon(renderer, icon_wifi_32, x, y);
+     case HomeTab::Settings:
+       return drawLucideIcon(renderer, icon_lyra_settings_32, x, y);
+   }
+diff --git a/src/components/InfoPage.cpp b/src/components/InfoPage.cpp
+index 63cfb2db2..a2fb2e5ac 100644
+--- a/src/components/InfoPage.cpp
++++ b/src/components/InfoPage.cpp
+@@ -195,6 +195,17 @@ void drawFooter(const GfxRenderer& renderer, const Rect& content, const char* le
+   drawRight(renderer, SMALL_FONT_ID, content.x + content.width, y, right, false);
+ }
+ 
++void drawProgress(const GfxRenderer& renderer, const int x, const int y, const int width, const int percent) {
++  renderer.fillRect(x, y + 2, width, 1);
++  renderer.fillRect(x, y, std::max(6, width * std::clamp(percent, 0, 100) / 100), 5);
++}
++
++void drawFooterProgress(const GfxRenderer& renderer, const Rect& content, const int percent) {
++  const int y = content.y + content.height - renderer.getLineHeight(SMALL_FONT_ID) - 12;
++  renderer.fillRect(0, y - 3, renderer.getScreenWidth(), 11, false);
++  drawProgress(renderer, content.x, y, content.width, percent);
++}
++
+ StrId weekdayLabel(const int64_t localSeconds) {
+   static constexpr StrId WEEKDAYS[] = {StrId::STR_STATS_MON, StrId::STR_STATS_TUE, StrId::STR_STATS_WED,
+                                        StrId::STR_STATS_THU, StrId::STR_STATS_FRI, StrId::STR_STATS_SAT,
+diff --git a/src/components/InfoPage.h b/src/components/InfoPage.h
+index cb2205ee3..5a6f71d15 100644
+--- a/src/components/InfoPage.h
++++ b/src/components/InfoPage.h
+@@ -42,6 +42,9 @@ void drawMessage(const GfxRenderer& renderer, const char* text);
+ // A framed message over the middle of the page.
+ void drawNotice(const GfxRenderer& renderer, const char* text);
+ void drawFooter(const GfxRenderer& renderer, const Rect& content, const char* left, const char* right);
++// A bar that fills up, between the page and its footer.
++void drawFooterProgress(const GfxRenderer& renderer, const Rect& content, int percent);
++void drawProgress(const GfxRenderer& renderer, int x, int y, int width, int percent);
+ 
+ // "Sa" for the day that contains these local seconds.
+ StrId weekdayLabel(int64_t localSeconds);
+diff --git a/src/components/RefreshQuestion.cpp b/src/components/RefreshQuestion.cpp
+index 7b0c4d54a..0ddd4db1d 100644
+--- a/src/components/RefreshQuestion.cpp
++++ b/src/components/RefreshQuestion.cpp
+@@ -1,31 +1,57 @@
+ #include "RefreshQuestion.h"
+ 
++#include <HalStorage.h>
+ #include <I18n.h>
+ 
++#include <algorithm>
++#include <cstdio>
++
+ #include "InfoPage.h"
+ #include "network/TeamSchedule.h"
+ 
+ namespace {
+ constexpr int64_t QUIET_SECONDS = 3600;
+-int64_t declinedAt[2] = {};
++// On the card: the device forgets everything else when it sleeps.
++constexpr char PATH[] = "/.crosspoint/nachgefragt.txt";
++int64_t askedAt[2] = {};
++bool loaded = false;
++
++void load() {
++  if (loaded) return;
++  loaded = true;
++  std::string text;
++  long long first = 0;
++  long long second = 0;
++  if (Storage.exists(PATH) && Storage.readFileToString("ASK", PATH, 64, text) &&
++      sscanf(text.c_str(), "%lld %lld", &first, &second) == 2) {
++    askedAt[0] = first;
++    askedAt[1] = second;
++  }
++}
++
++bool isLongAgo(const int64_t time, const int64_t now) {
++  return time == 0 || now < time || now - time >= QUIET_SECONDS;
++}
+ }  // namespace
+ 
+-bool RefreshQuestion::isTime(const Page page) {
+-  const int64_t declined = declinedAt[static_cast<size_t>(page)];
++bool RefreshQuestion::isTime(const Page page, const int64_t fetchedAt) {
++  load();
+   const int64_t now = TeamSchedule::localNow();
+-  return declined == 0 || now < declined || now - declined >= QUIET_SECONDS;
++  return isLongAgo(fetchedAt, now) && isLongAgo(askedAt[static_cast<size_t>(page)], now);
+ }
+ 
+ void RefreshQuestion::ask(OptionPopup& popup, const Page page, const int64_t fetchedAt, std::function<void()> onYes) {
+   const std::string time = InfoPage::shortTime(fetchedAt, TeamSchedule::localNow());
+   std::string title = time.empty() ? "" : std::string(tr(STR_REFRESH_LAST)) + " " + time + ". ";
+   title += tr(STR_REFRESH_ASK);
+-  // Until the answer: closing the window any other way counts as "Later".
+-  declinedAt[static_cast<size_t>(page)] = TeamSchedule::localNow();
++  load();
++  askedAt[static_cast<size_t>(page)] = TeamSchedule::localNow();
++  char text[48];
++  snprintf(text, sizeof(text), "%lld %lld", static_cast<long long>(askedAt[0]), static_cast<long long>(askedAt[1]));
++  Storage.mkdir("/.crosspoint");
++  Storage.writeFile(PATH, text);
+   const std::vector<std::string> options = {tr(STR_REFRESH_NOW), tr(STR_REFRESH_LATER)};
+-  popup.show(title.c_str(), options, 0, [page, onYes = std::move(onYes)](const int choice) {
+-    if (choice != 0) return;
+-    declinedAt[static_cast<size_t>(page)] = 0;  // What is left undone is offered again
+-    onYes();
++  popup.show(title.c_str(), options, 0, [onYes = std::move(onYes)](const int choice) {
++    if (choice == 0) onYes();
+   });
+ }
+diff --git a/src/components/RefreshQuestion.h b/src/components/RefreshQuestion.h
+index b73723f17..91f4a1d6d 100644
+--- a/src/components/RefreshQuestion.h
++++ b/src/components/RefreshQuestion.h
+@@ -5,11 +5,11 @@
+ 
+ #include "OptionPopup.h"
+ 
+-// "Look for new data?" when a page with news is opened. Nothing is loaded before
+-// the answer, and a "Later" holds for an hour.
++// "Look for new data?" when a page with news is opened: only when the last fetch and
++// the last question, whatever the answer was, are both an hour ago.
+ namespace RefreshQuestion {
+ enum class Page : uint8_t { Newspaper, Football };
+ 
+-bool isTime(Page page);
++bool isTime(Page page, int64_t fetchedAt);
+ void ask(OptionPopup& popup, Page page, int64_t fetchedAt, std::function<void()> onYes);
+ }  // namespace RefreshQuestion
+diff --git a/src/components/TopBar.cpp b/src/components/TopBar.cpp
+index 7739ee839..34427bf76 100644
+--- a/src/components/TopBar.cpp
++++ b/src/components/TopBar.cpp
+@@ -14,11 +14,16 @@
+ #include "UITheme.h"
+ #include "WeatherLook.h"
+ #include "components/UiAppHelpers.h"
++#include "components/icons/networkIcons.h"
++#include "components/icons/transferIcon.h"
+ #include "fontIds.h"
+ #include "network/HomeWeather.h"
++#include "network/NetworkState.h"
++#include "network/WifiUtils.h"
+ 
+ namespace {
+ constexpr int WEATHER_ICON = 24;
++constexpr int TRANSFER_ICON = 16;
+ constexpr int ICON_GAP = 4;
+ constexpr int MIN_GAP = 10;
+ 
+@@ -47,9 +52,42 @@ void describeWeather(const HomeWeather& weather, const freeink::Icon*& icon, cha
+     snprintf(text, size, "%d°", now.temperature);
+   }
+ }
++
++// Two arrows join the symbol of the network while there is a connection.
++struct Network {
++  NetworkState::Kind kind = NetworkState::Kind::None;
++  bool live = false;
++  bool operator==(const Network& other) const { return kind == other.kind && live == other.live; }
++};
++Network paintedNetwork;
++Network reportedNetwork;
++
++Network currentNetwork() { return {NetworkState::current(), hasActiveStationWifiConnection()}; }
++
++// Returns the right edge.
++int drawNetwork(const GfxRenderer& renderer, int x, const int top, const int lineH) {
++  paintedNetwork = reportedNetwork = currentNetwork();
++  const auto& icon = paintedNetwork.kind == NetworkState::Kind::Hotspot ? icon_smartphone_signal_24
++                     : paintedNetwork.kind == NetworkState::Kind::Wifi  ? icon_wifi_24
++                                                                        : icon_wifi_off_24;
++  drawLucideIcon(renderer, icon, x, std::max(0, top + (lineH - WEATHER_ICON) / 2));
++  x += WEATHER_ICON;
++  if (paintedNetwork.live) {
++    drawLucideIcon(renderer, icon_arrow_down_up_16, x + 1, top + (lineH - TRANSFER_ICON) / 2);
++    x += 1 + TRANSFER_ICON;
++  }
++  return x;
++}
+ }  // namespace
+ 
+ namespace TopBar {
++bool networkChanged() {
++  const Network now = currentNetwork();
++  if (now == paintedNetwork || now == reportedNetwork) return false;
++  reportedNetwork = now;
++  return true;
++}
++
+ bool isUsed() {
+   const auto& slots = SETTINGS.displayStatusBar.slots;
+   return SETTINGS.uiTheme == CrossPointSettings::READING_HOME && SETTINGS.displayStatusBarTextSize == 0 &&
+@@ -67,6 +105,7 @@ Rect draw(const GfxRenderer& renderer, const int left, const int right, const in
+   const int batteryX = left + renderer.getTextWidth(SMALL_FONT_ID, text) + ICON_GAP;
+   renderer.drawText(SMALL_FONT_ID, left, top, text);
+   GUI.drawBatteryRight(renderer, Rect{batteryX, top, metrics.batteryWidth, metrics.batteryHeight}, battery, false);
++  const int networkRight = drawNetwork(renderer, batteryX + metrics.batteryWidth + 8, top, lineH);
+ 
+   const freeink::Icon* icon = nullptr;
+   char weather[64];
+@@ -83,7 +122,7 @@ Rect draw(const GfxRenderer& renderer, const int left, const int right, const in
+       formatHeaderDateText(date, sizeof(date))) {
+     snprintf(text, sizeof(text), "%s · %s", date, time);
+     const int width = renderer.getTextWidth(SMALL_FONT_ID, text);
+-    const int first = batteryX + metrics.batteryWidth + MIN_GAP;
++    const int first = networkRight + MIN_GAP;
+     const int last = weatherX - MIN_GAP - width;
+     // In the middle of the page; only a long weather text moves it.
+     const int x = std::max(first, std::min((left + right - width) / 2, last));
+diff --git a/src/components/TopBar.h b/src/components/TopBar.h
+index 8f4428b10..0f9861026 100644
+--- a/src/components/TopBar.h
++++ b/src/components/TopBar.h
+@@ -4,11 +4,13 @@
+ 
+ class GfxRenderer;
+ 
+-// The line above every page except an open book: battery on the left, date and
+-// time together in the middle, the weather on the right.
++// The line above every page except an open book: battery and network on the left, date
++// and time together in the middle, the weather on the right.
+ namespace TopBar {
+ // Returns the area of the weather, which Home makes tappable.
+ Rect draw(const GfxRenderer& renderer, int left, int right, int top);
+ // False once the user has arranged the status line in the settings.
+ bool isUsed();
++// The network or whether data is being transferred has changed since the line was painted. Says so once.
++bool networkChanged();
+ }  // namespace TopBar
+diff --git a/src/components/icons/networkIcons.h b/src/components/icons/networkIcons.h
+index f931cccaa..08385941f 100644
+--- a/src/components/icons/networkIcons.h
++++ b/src/components/icons/networkIcons.h
+@@ -3,12 +3,12 @@
+ #include "Icon.h"
+ 
+ // Generated by libs/assets/Icons/tools/gen_icons.py from Lucide SVGs. Do not edit.
+-// Sizes: 32px. Icons: 2.
++// Sizes: 24px. Icons: 2.
+ 
+ // smartphone_signal  (lucide: smartphone-nfc)
+-inline constexpr uint8_t icon_smartphone_signal_32_bits[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xDF, 0xFF, 0xFF, 0xFF, 0x8F, 0xFF, 0xFF, 0xFF, 0xCF, 0xC0, 0x0F, 0xF9, 0xC7, 0xC0, 0x07, 0xF9, 0xE7, 0x8F, 0xE7, 0xF8, 0xE3, 0x8F, 0xE7, 0x3C, 0xE3, 0x8F, 0xE7, 0x1C, 0x73, 0x8F, 0xE7, 0x9C, 0x73, 0x8F, 0xE7, 0x8C, 0x73, 0x8F, 0xE7, 0x8E, 0x71, 0x8F, 0xE7, 0x8E, 0x71, 0x8F, 0xE7, 0x8E, 0x71, 0x8F, 0xE7, 0x8E, 0x71, 0x8F, 0xE7, 0x8C, 0x73, 0x8F, 0xE7, 0x9C, 0x73, 0x8F, 0xE7, 0x1C, 0x73, 0x8F, 0xE7, 0x3C, 0xE3, 0x8F, 0xE7, 0xF8, 0xE3, 0xC0, 0x07, 0xF9, 0xE7, 0xC0, 0x0F, 0xF9, 0xC7, 0xFF, 0xFF, 0xFF, 0xCF, 0xFF, 0xFF, 0xFF, 0x8F, 0xFF, 0xFF, 0xFF, 0xDF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+-inline constexpr freeink::Icon icon_smartphone_signal_32 = {32, 32, 16, icon_smartphone_signal_32_bits};
++inline constexpr uint8_t icon_smartphone_signal_24_bits[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xE7, 0xFF, 0xFF, 0xE7, 0xC0, 0x7F, 0x73, 0x80, 0x3F, 0x33, 0x9F, 0x3F, 0x33, 0x9F, 0x33, 0x39, 0x9F, 0x33, 0x99, 0x9F, 0x39, 0x99, 0x9F, 0x39, 0x99, 0x9F, 0x39, 0x99, 0x9F, 0x39, 0x99, 0x9F, 0x33, 0x99, 0x9F, 0x33, 0x39, 0x9F, 0x3F, 0x33, 0x80, 0x3F, 0x33, 0xC0, 0x7F, 0x73, 0xFF, 0xFF, 0xE7, 0xFF, 0xFF, 0xE7, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
++inline constexpr freeink::Icon icon_smartphone_signal_24 = {24, 24, 12, icon_smartphone_signal_24_bits};
+ 
+ // wifi_off  (lucide: wifi-off)
+-inline constexpr uint8_t icon_wifi_off_32_bits[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xDF, 0xFF, 0xFF, 0xFF, 0x8F, 0xFF, 0xFF, 0xFF, 0xC7, 0xFF, 0xFF, 0xFF, 0xE3, 0xFF, 0xFF, 0xFF, 0xF1, 0xFC, 0x3F, 0xFF, 0xF8, 0xF8, 0x01, 0xFF, 0xFC, 0x38, 0x00, 0x7F, 0xF8, 0x3F, 0xF8, 0x1F, 0xF0, 0x1F, 0xFE, 0x07, 0xC1, 0x8F, 0xFF, 0x83, 0x87, 0xC7, 0xFF, 0xE1, 0xCF, 0xE1, 0xFF, 0xF3, 0xFF, 0xC1, 0xFF, 0xFF, 0xFF, 0x00, 0xFC, 0xFF, 0xFE, 0x1C, 0x7C, 0x7F, 0xFC, 0x3E, 0x3C, 0x3F, 0xFC, 0xFF, 0x1F, 0x3F, 0xFF, 0xFF, 0x8F, 0xFF, 0xFF, 0xF8, 0x07, 0xFF, 0xFF, 0xE0, 0x03, 0xFF, 0xFF, 0xC3, 0xC1, 0xFF, 0xFF, 0xC7, 0xE0, 0xFF, 0xFF, 0xFF, 0xFC, 0x7F, 0xFF, 0xFF, 0xFE, 0x3F, 0xFF, 0xFF, 0xFF, 0x1F, 0xFF, 0xFE, 0x7F, 0x8F, 0xFF, 0xFE, 0x7F, 0xC7, 0xFF, 0xFF, 0xFF, 0xE3, 0xFF, 0xFF, 0xFF, 0xF1, 0xFF, 0xFF, 0xFF, 0xFB, 0xFF, 0xFF, 0xFF, 0xFF};
+-inline constexpr freeink::Icon icon_wifi_off_32 = {32, 32, 14, icon_wifi_off_32_bits};
++inline constexpr uint8_t icon_wifi_off_24_bits[] = {0xFF, 0xFF, 0xFF, 0x9F, 0xFF, 0xFF, 0x8F, 0xFF, 0xFF, 0xC7, 0xFF, 0xFF, 0xE3, 0xC0, 0xFF, 0xF1, 0xC0, 0x1F, 0xF0, 0xFF, 0x0F, 0xC0, 0x7F, 0xC3, 0x8E, 0x3F, 0xF1, 0x9F, 0x1F, 0xF9, 0xFE, 0x0F, 0xFF, 0xF8, 0x47, 0x1F, 0xF1, 0xE3, 0x8F, 0xF3, 0xF1, 0xCF, 0xFF, 0xC0, 0xFF, 0xFF, 0x00, 0x7F, 0xFF, 0x3C, 0x3F, 0xFF, 0xFF, 0x1F, 0xFF, 0xFF, 0x8F, 0xFF, 0xE7, 0xC7, 0xFF, 0xE7, 0xE3, 0xFF, 0xFF, 0xF1, 0xFF, 0xFF, 0xF9, 0xFF, 0xFF, 0xFF};
++inline constexpr freeink::Icon icon_wifi_off_24 = {24, 24, 11, icon_wifi_off_24_bits};
+diff --git a/src/components/icons/transferIcon.h b/src/components/icons/transferIcon.h
+new file mode 100644
+index 000000000..4a10af613
+--- /dev/null
++++ b/src/components/icons/transferIcon.h
+@@ -0,0 +1,10 @@
++#pragma once
++
++#include "Icon.h"
++
++// Generated by libs/assets/Icons/tools/gen_icons.py from Lucide SVGs. Do not edit.
++// Sizes: 16px. Icons: 1.
++
++// arrow_down_up  (lucide: arrow-down-up)
++inline constexpr uint8_t icon_arrow_down_up_16_bits[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xF7, 0xCF, 0xF7, 0xC7, 0xF7, 0x83, 0xF7, 0x6B, 0xF7, 0xEF, 0xF7, 0xEF, 0xF7, 0xEF, 0xF7, 0xEF, 0xD6, 0xEF, 0xC1, 0xEF, 0xE3, 0xEF, 0xF3, 0xEF, 0xFF, 0xFF, 0xFF, 0xFF};
++inline constexpr freeink::Icon icon_arrow_down_up_16 = {16, 16, 8, icon_arrow_down_up_16_bits};
+diff --git a/src/main.cpp b/src/main.cpp
+index b4ac7100d..4883406b5 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -439,6 +439,7 @@ static bool stopStorageForSleep() {
+ 
+ static bool restartWithSilentToken(const uint32_t target, const uint32_t payload, const bool restoreUsbSerial = false) {
+   if (deepSleepInProgress) return false;
++  activityManager.stopWorking(3000);
+   std::optional<RenderLock> lock;
+   if (!RenderLock::heldByCurrentTask()) lock.emplace();
+   if (target == static_cast<uint32_t>(NetworkBootTarget::KOREADER_SYNC)) renderer.clearScreen();
+diff --git a/src/network/BackgroundStep.cpp b/src/network/BackgroundStep.cpp
+index 11a7fb1d0..22bd57e19 100644
+--- a/src/network/BackgroundStep.cpp
++++ b/src/network/BackgroundStep.cpp
+@@ -5,23 +5,45 @@
+ #include <freertos/FreeRTOS.h>
+ #include <freertos/task.h>
+ 
++#include <algorithm>
+ #include <utility>
+ 
+ namespace {
+ constexpr uint32_t STACK_BYTES = 14 * 1024;  // Secure connections and parsing a page
+ std::atomic<bool> taken{false};
+ std::atomic<bool> breakOff{false};
++constexpr uint32_t CLAIM_MS = 1000;
++uint32_t claimedAt = 0;  // Only used by the main task
++// Below the pages and the painting, so that a tap never waits for a download.
++constexpr unsigned PRIORITY = 0;
+ }  // namespace
+ 
+ bool BackgroundStep::cancelled() { return breakOff.load(std::memory_order_relaxed); }
+ 
++bool BackgroundStep::claim() {
++  claimedAt = std::max<uint32_t>(1, millis());
++  return !taken.load();
++}
++
++bool BackgroundStep::quiet(const uint32_t limitMs) {
++  const uint32_t started = millis();
++  while (taken.load()) {
++    breakOff = true;
++    if (limitMs > 0 && millis() - started >= limitMs) return false;
++    delay(5);
++  }
++  return true;
++}
++
+ bool BackgroundStep::start(std::function<void()> next) {
++  if (claimedAt != 0 && millis() - claimedAt < CLAIM_MS) return false;
++  claimedAt = 0;
+   if (running() || taken.exchange(true)) return false;
+   breakOff = false;
+   work = std::move(next);
+   active.store(true, std::memory_order_release);
+   TaskHandle_t handle = nullptr;
+-  if (xTaskCreatePinnedToCore(&BackgroundStep::task, "NetworkStep", STACK_BYTES, this, 1, &handle, 1) != pdPASS) {
++  if (xTaskCreatePinnedToCore(&BackgroundStep::task, "NetworkStep", STACK_BYTES, this, PRIORITY, &handle, 1) != pdPASS) {
+     // Without memory for a task it blocks the page, as a last resort.
+     LOG_ERR("STEP", "No memory for a background step");
+     work();
+diff --git a/src/network/BackgroundStep.h b/src/network/BackgroundStep.h
+index 2f290344a..e097162e3 100644
+--- a/src/network/BackgroundStep.h
++++ b/src/network/BackgroundStep.h
+@@ -19,6 +19,11 @@ class BackgroundStep {
+   void wait();
+   // For the code that reads from the network.
+   static bool cancelled();
++  // For a request that the main task makes itself: true when no step is running, and
++  // none is started for a moment.
++  static bool claim();
++  // Breaks off whatever is running. False when it has not ended in time; 0 waits for it.
++  static bool quiet(uint32_t limitMs);
+ 
+  private:
+   static void task(void* context);
+diff --git a/src/network/HomeWeather.cpp b/src/network/HomeWeather.cpp
+index 31aa44396..9571cb836 100644
+--- a/src/network/HomeWeather.cpp
++++ b/src/network/HomeWeather.cpp
+@@ -1,5 +1,7 @@
+ #include "HomeWeather.h"
+ 
++#include "BackgroundStep.h"
++
+ #include <ArduinoJson.h>
+ #include <HalClock.h>
+ #include <HalPowerManager.h>
+@@ -208,6 +210,7 @@ HomeWeather::Event HomeWeather::poll(const bool inputIdle) {
+     if (connection == QuietWifi::State::Ready) step = Step::Requesting;
+     return Event::None;
+   }
++  if (!BackgroundStep::claim()) return Event::None;
+   syncClock();
+   if (!located && !fetchPlace()) {
+     finish(lastProblem == Problem::PlaceUnknown ? Problem::PlaceUnknown : Problem::NoData);
+diff --git a/src/network/MatchReports.cpp b/src/network/MatchReports.cpp
+index 2daaf2f1b..c82ab317e 100644
+--- a/src/network/MatchReports.cpp
++++ b/src/network/MatchReports.cpp
+@@ -295,6 +295,15 @@ bool MatchReports::start(const TeamSchedule::Match& match, const std::string& ho
+   return true;
+ }
+ 
++bool MatchReports::breakOff() {
++  if (background.running()) {
++    background.cancel();
++    return false;
++  }
++  stop();
++  return true;
++}
++
+ void MatchReports::stop() {
+   background.wait();
+   ended = false;
+diff --git a/src/network/MatchReports.h b/src/network/MatchReports.h
+index 841d6b2c6..5ac46c4c0 100644
+--- a/src/network/MatchReports.h
++++ b/src/network/MatchReports.h
+@@ -47,6 +47,8 @@ class MatchReports {
+   // Call from the activity loop; requests run beside the page. True when it has ended.
+   bool poll();
+   void stop();
++  // Ends without waiting: call again until it is true.
++  bool breakOff();
+ 
+  private:
+   enum class Step : uint8_t { Idle, Joining, Sportschau, League, Sky, Hessenschau, ClubNews, Pages };
+diff --git a/src/network/Newspaper.cpp b/src/network/Newspaper.cpp
+index c0b922991..99420069f 100644
+--- a/src/network/Newspaper.cpp
++++ b/src/network/Newspaper.cpp
+@@ -278,6 +278,15 @@ bool Newspaper::hasGaps() const {
+   });
+ }
+ 
++int Newspaper::completeArticles() const {
++  int count = 0;
++  for (const auto& section : list) {
++    count += std::count_if(section.articles.begin(), section.articles.end(),
++                           [](const Article& article) { return article.complete; });
++  }
++  return count;
++}
++
+ bool Newspaper::connect() {
+   const auto state = wifi.start();
+   lastProblem = state == QuietWifi::State::NoNetwork ? Problem::NoNetwork
+@@ -449,7 +458,7 @@ void Newspaper::finish(const Event event) {
+     if (fillTotal > 0) fillDone = fillTotal - static_cast<int>(fillQueue.size());
+     unsaved = true;
+     ++unsavedTexts;
+-    saveDue = !holdingSaves;
++    saveDue = true;
+   } else if (event == Event::Edition) {
+     loadingEdition = false;
+     if (lastProblem == Problem::None) compose();
+@@ -461,6 +470,13 @@ void Newspaper::finish(const Event event) {
+   if (!busy()) wifi.stop();
+ }
+ 
++void Newspaper::advance() {
++  const Event event = poll();
++  if (event != Event::Edition && event != Event::Article) return;
++  finish(event);
++  if (event == Event::Edition && lastProblem == Problem::None) fill();
++}
++
+ void Newspaper::markRead(const int section, const int article) {
+   auto& entry = list[section].articles[article];
+   if (entry.read) return;
+diff --git a/src/network/Newspaper.h b/src/network/Newspaper.h
+index 1e5a5d03d..531b07553 100644
+--- a/src/network/Newspaper.h
++++ b/src/network/Newspaper.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include <algorithm>
+ #include <cstdint>
+ #include <string>
+ #include <vector>
+@@ -17,6 +18,7 @@ class Newspaper {
+   enum class Problem : uint8_t { None, NoNetwork, NoConnection, NoData };
+   enum class Event : uint8_t { None, Progress, Edition, Article };
+   static constexpr int MAX_SECTIONS = 4;
++  static constexpr int SOURCES_SHARE = 25;
+ 
+   struct Article {
+     std::string title;
+@@ -47,6 +49,7 @@ class Newspaper {
+   bool isOld() const;
+   // Articles that are only excerpts, although their pages may have more.
+   bool hasGaps() const;
++  int completeArticles() const;
+   int64_t fetchedAt() const { return fetched; }
+   // Names of sources that could not be reached for this edition.
+   const std::string& missing() const { return missingSources; }
+@@ -77,15 +80,24 @@ class Newspaper {
+   }
+   bool isLoadingEdition() const { return loadingEdition; }
+   int loadedSources() const { return nextSource; }
++  // The source that is being read.
++  const char* currentSource() const {
++    return nextSource > 0 && nextSource <= sourceCount() ? sources[nextSource - 1].name.c_str() : "";
++  }
++  // Of sources and articles together; the articles take most of the time.
++  int percent() const {
++    if (loadingEdition) return sources.empty() ? 0 : SOURCES_SHARE * std::max(0, nextSource - 1) / sourceCount();
++    return isFilling() ? SOURCES_SHARE + (100 - SOURCES_SHARE) * fillDone / fillTotal : 100;
++  }
+   int sourceCount() const { return static_cast<int>(sources.size()); }
+ 
+   // Call from the activity loop; requests run beside the page. After Edition
+   // or Article call finish() while nothing is being painted.
+   Event poll();
+   void finish(Event event);
++  // Both, and the articles after the list, while no page shows it.
++  void advance();
+   void markRead(int section, int article);
+-  // Many articles in a row: the card is written once, at the end.
+-  void holdSaves() { holdingSaves = true; }
+   void stop();
+ 
+  private:
+@@ -132,7 +144,6 @@ class Newspaper {
+   std::string missingSources;
+   bool unsaved = false;  // Only marks: written with the next text or at the end
+   bool loadingEdition = false;
+-  bool holdingSaves = false;
+   int nextSource = 0;
+   std::string wantedLink;  // Being loaded
+   std::string urgentLink;  // Opened by the user, next in turn
+diff --git a/src/network/QuietWifi.cpp b/src/network/QuietWifi.cpp
+index 0db415e20..8a4f28d05 100644
+--- a/src/network/QuietWifi.cpp
++++ b/src/network/QuietWifi.cpp
+@@ -10,10 +10,42 @@
+ namespace {
+ constexpr uint32_t JOIN_TIMEOUT_MS = 12000;
+ constexpr uint32_t ABSENT_TIMEOUT_MS = 6000;  // When a search has not found the network
++constexpr uint32_t LINGER_MS = 4000;
++// Only used by the main task.
++bool radioIsOurs = false;
++int holders = 0;
++uint32_t joinStarted = 0;
++uint32_t idleSince = 0;
++}  // namespace
++
++void QuietWifi::share() {
++  if (holds) return;
++  holds = true;
++  ++holders;
++}
++
++void QuietWifi::offIfIdle() {
++  if (!radioIsOurs || holders > 0) return;
++  radioIsOurs = false;
++  WiFi.disconnect(true);
++  WiFi.mode(WIFI_OFF);
++}
++
++void QuietWifi::tick() {
++  if (radioIsOurs && holders == 0 && millis() - idleSince >= LINGER_MS) offIfIdle();
+ }
+ 
+ QuietWifi::State QuietWifi::start() {
+-  if (hasActiveStationWifiConnection()) return state = State::Ready;
++  if (WiFi.getMode() == WIFI_MODE_NULL) radioIsOurs = false;
++  if (hasActiveStationWifiConnection()) {
++    if (radioIsOurs) share();
++    return state = State::Ready;
++  }
++  if (radioIsOurs && holders > 0) {
++    share();
++    return state = State::Joining;  // Another one is already at it
++  }
++  offIfIdle();
+   if (WiFi.getMode() != WIFI_MODE_NULL) return state = State::Failed;  // Another feature is using the radio
+ 
+   auto credential = WIFI_STORE.findCredential(WIFI_STORE.getLastConnectedSsid());
+@@ -25,7 +57,8 @@ QuietWifi::State QuietWifi::start() {
+     LOG_ERR("WIFI", "Cannot enable Wi-Fi");
+     return state = State::Failed;
+   }
+-  ownsConnection = true;
++  radioIsOurs = true;
++  share();
+   WiFi.begin(credential->ssid.c_str(), credential->password.c_str());
+   joinStarted = millis();
+   return state = State::Joining;
+@@ -42,16 +75,16 @@ QuietWifi::State QuietWifi::poll() {
+     LOG_INF("WIFI", "Background join failed");
+     NetworkState::reached(false);
+     stop();
++    offIfIdle();
+     state = State::Failed;
+   }
+   return state;
+ }
+ 
+ void QuietWifi::stop() {
+-  if (ownsConnection) {
+-    WiFi.disconnect(true);
+-    WiFi.mode(WIFI_OFF);
+-    ownsConnection = false;
++  if (holds) {
++    holds = false;
++    if (--holders == 0) idleSince = millis();
+   }
+   state = State::Off;
+ }
+diff --git a/src/network/QuietWifi.h b/src/network/QuietWifi.h
+index 32dd9dd68..d6bdef765 100644
+--- a/src/network/QuietWifi.h
++++ b/src/network/QuietWifi.h
+@@ -3,20 +3,28 @@
+ #include <cstdint>
+ 
+ // Joins the active Wi-Fi, and no other one, in the background, without a screen of its own, and
+-// switches the radio off again afterwards. An existing connection is left alone.
++// switches the radio off again afterwards. An existing connection is left alone. Several
++// owners share one connection; it stays for a moment in case the next one follows.
+ class QuietWifi {
+  public:
+   enum class State : uint8_t { Off, Joining, Ready, NoNetwork, Failed };
+ 
++  QuietWifi() = default;
++  QuietWifi(const QuietWifi&) = delete;
++  QuietWifi& operator=(const QuietWifi&) = delete;
+   ~QuietWifi() { stop(); }
+   // Ready at once when connected, otherwise Joining, NoNetwork or Failed.
+   State start();
+   // Call from the activity loop while the state is Joining.
+   State poll();
+   void stop();
++  // From the main loop: switches the radio off when nobody followed.
++  static void tick();
++  // At once, unless somebody is using it.
++  static void offIfIdle();
+ 
+  private:
+   State state = State::Off;
+-  bool ownsConnection = false;
+-  uint32_t joinStarted = 0;
++  void share();
++  bool holds = false;
+ };
+-- 
+2.43.0
+

@@ -2,6 +2,16 @@
 
 Was InkQuest gegenüber CrossInk ändert, die neueste Version zuerst. Dieselbe Liste steht auf dem Reader unter **Einstellungen → System → InkQuest-Log**.
 
+## 2.1.0.31 (02.01.2027)
+
+- Laden geht weiter, wenn du die Seite verlässt: Startseite, Bücher und andere Seiten bleiben dabei bedienbar
+- Antippen und Blättern haben Vorrang vor dem Laden; die Anzeige wird nicht neu gezeichnet, während du tippst
+- Obere Leiste: Symbol für WLAN, Handy-Hotspot oder kein Netz; zwei Pfeile daneben heißen, dass die Verbindung gerade steht
+- Zeitung und Fußball: Balken mit Quelle oder Artikel, Prozent und Restzeit statt Aktualisiere
+- Die Frage nach neuen Daten kommt nur noch, wenn letzter Abruf und letzte Frage beide über eine Stunde her sind, auch nach dem Standby
+- Das WLAN bleibt zwischen zwei Abrufen verbunden, statt sich jedes Mal neu anzumelden
+- Zeitung: Alles laden holt fehlende Artikel und die Eintracht-Daten im Hintergrund, ohne eigene Seite
+
 ## 2.1.0.30 (02.01.2027)
 
 - Zeitung und Fußball fragen beim Öffnen, ob neue Daten geladen werden sollen, wenn der letzte Abruf über eine Stunde her ist; nach Später ist eine Stunde Ruhe
