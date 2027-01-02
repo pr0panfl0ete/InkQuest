@@ -1,0 +1,686 @@
+From 2348537bd51e9d9180780c4e4d234350ef6ac6a6 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 2 Jan 2027 13:06:17 +0100
+Subject: [PATCH] WLAN und Hotspots: Seite im Schnellzugriff, Eintrag per
+ Datei, bestes gespeichertes Netz von selbst
+
+---
+ lib/I18n/translations/english.yaml            |  16 ++
+ lib/I18n/translations/german.yaml             |  16 ++
+ src/activities/network/NetworksActivity.cpp   | 212 ++++++++++++++++++
+ src/activities/network/NetworksActivity.h     |  46 ++++
+ .../util/FrontlightPanelActivity.cpp          |  18 +-
+ src/main.cpp                                  |   2 +
+ src/network/QuietWifi.cpp                     |  90 +++++++-
+ src/network/QuietWifi.h                       |  20 +-
+ src/network/WifiCard.cpp                      |  57 +++++
+ src/network/WifiCard.h                        |  10 +
+ 10 files changed, 473 insertions(+), 14 deletions(-)
+ create mode 100644 src/activities/network/NetworksActivity.cpp
+ create mode 100644 src/activities/network/NetworksActivity.h
+ create mode 100644 src/network/WifiCard.cpp
+ create mode 100644 src/network/WifiCard.h
+
+diff --git a/lib/I18n/translations/english.yaml b/lib/I18n/translations/english.yaml
+index 3ed349712..762f18e27 100644
+--- a/lib/I18n/translations/english.yaml
++++ b/lib/I18n/translations/english.yaml
+@@ -528,6 +528,22 @@ STR_ARTICLE_MORE_FONTS: "Load more fonts"
+ STR_ARTICLE_SIZE: "Size"
+ STR_READER_MORE_TEXT: "More text options"
+ STR_LIBRARY_READ: "Read"
++STR_NETWORKS: "Wi-Fi and hotspots"
++STR_NETWORKS_USE: "Use now"
++STR_NETWORKS_PASSWORD: "Enter password"
++STR_NETWORKS_REMOVE: "Remove"
++STR_NETWORKS_NAME: "Network name"
++STR_NETWORKS_SAVED: "Saved"
++STR_NETWORKS_FULL: "No more than 8 networks"
++STR_NETWORKS_JOINING: "Connecting …"
++STR_NETWORKS_JOINED: "Connected to"
++STR_NETWORKS_NOT_FOUND: "Out of reach"
++STR_NETWORKS_PREFERRED: "Tried first"
++STR_NETWORKS_EMPTY: "No network saved yet"
++STR_NETWORKS_HINT: "Otherwise the strongest saved one is used."
++STR_NETWORKS_NEARBY: "Search nearby"
++STR_NETWORKS_BY_HAND: "Enter by hand"
++STR_QUICK_PANEL: "Quick access"
+ STR_WIKI_CLEAR: "Clear history"
+ STR_WIKI_RECENT: "Recent searches"
+ STR_WIKI_SEARCHING: "Searching …"
+diff --git a/lib/I18n/translations/german.yaml b/lib/I18n/translations/german.yaml
+index 3bb8c5074..94b2fd8d6 100644
+--- a/lib/I18n/translations/german.yaml
++++ b/lib/I18n/translations/german.yaml
+@@ -426,6 +426,22 @@ STR_ARTICLE_MORE_FONTS: "Weitere Schriften laden"
+ STR_ARTICLE_SIZE: "Größe"
+ STR_READER_MORE_TEXT: "Weitere Textoptionen"
+ STR_LIBRARY_READ: "Gelesen"
++STR_NETWORKS: "WLAN und Hotspots"
++STR_NETWORKS_USE: "Jetzt verwenden"
++STR_NETWORKS_PASSWORD: "Passwort eingeben"
++STR_NETWORKS_REMOVE: "Entfernen"
++STR_NETWORKS_NAME: "Name des Netzes"
++STR_NETWORKS_SAVED: "Gespeichert"
++STR_NETWORKS_FULL: "Mehr als 8 Netze gehen nicht"
++STR_NETWORKS_JOINING: "Verbinde …"
++STR_NETWORKS_JOINED: "Verbunden mit"
++STR_NETWORKS_NOT_FOUND: "Nicht erreichbar"
++STR_NETWORKS_PREFERRED: "Wird zuerst versucht"
++STR_NETWORKS_EMPTY: "Noch kein Netz gespeichert"
++STR_NETWORKS_HINT: "Sonst nimmt InkQuest das stärkste gespeicherte Netz."
++STR_NETWORKS_NEARBY: "Netz in der Nähe suchen"
++STR_NETWORKS_BY_HAND: "Von Hand eintragen"
++STR_QUICK_PANEL: "Schnellzugriff"
+ STR_WIKI_CLEAR: "Verlauf löschen"
+ STR_WIKI_RECENT: "Letzte Suchen"
+ STR_WIKI_SEARCHING: "Suche …"
+diff --git a/src/activities/network/NetworksActivity.cpp b/src/activities/network/NetworksActivity.cpp
+new file mode 100644
+index 000000000..ed9b3746d
+--- /dev/null
++++ b/src/activities/network/NetworksActivity.cpp
+@@ -0,0 +1,212 @@
++#include "NetworksActivity.h"
++
++#include <GfxRenderer.h>
++#include <I18n.h>
++#include <WiFi.h>
++
++#include <algorithm>
++
++#include "MappedInputManager.h"
++#include "WifiCredentialStore.h"
++#include "activities/network/WifiSelectionActivity.h"
++#include "activities/util/KeyboardEntryActivity.h"
++#include "components/InfoPage.h"
++#include "components/TouchHeaderBackButton.h"
++#include "components/UITheme.h"
++#include "components/UiAppHelpers.h"
++#include "components/icons/libraryIcons.h"
++#include "components/icons/listIcons.h"
++#include "fontIds.h"
++#include "network/WifiCard.h"
++
++namespace {
++constexpr int ROW_HEIGHT = 60;
++constexpr int ACTION_HEIGHT = 56;
++constexpr int ACTIONS = 2;
++constexpr int ICON = 24;
++constexpr uint32_t NOTICE_MS = 2500;
++}  // namespace
++
++void NetworksActivity::onEnter() {
++  Activity::onEnter();
++  WifiCard::prepareFile();
++  const int added = WifiCard::importNetworks();
++  reload();
++  if (added > 0) showNotice(tr(STR_NETWORKS_SAVED), NOTICE_MS);
++  requestUpdate();
++}
++
++void NetworksActivity::onExit() {
++  wifi.stop();
++  Activity::onExit();
++}
++
++void NetworksActivity::reload() {
++  RenderLock lock(*this);
++  networks.clear();
++  for (const auto& entry : WIFI_STORE.getCredentialSummaries()) networks.push_back({entry.ssid, entry.isLastConnected});
++}
++
++void NetworksActivity::showNotice(const char* text, const uint32_t milliseconds) {
++  {
++    RenderLock lock(*this);
++    notice = text;
++    noticeUntil = milliseconds == 0 ? 0 : std::max<uint32_t>(1, millis() + milliseconds);
++  }
++  requestUpdate();
++}
++
++Rect NetworksActivity::rowRect(const int index) const {
++  const Rect content = InfoPage::contentRect(renderer);
++  return Rect{content.x, content.y + index * ROW_HEIGHT, content.width, ROW_HEIGHT};
++}
++
++// The actions stand at the foot of the page, within reach of the thumb.
++Rect NetworksActivity::actionRect(const int index) const {
++  const Rect content = InfoPage::contentRect(renderer);
++  return Rect{content.x, content.y + content.height - (ACTIONS - index) * ACTION_HEIGHT, content.width, ACTION_HEIGHT};
++}
++
++void NetworksActivity::testNetwork(const std::string& name) {
++  WIFI_STORE.setLastConnectedSsid(name);  // From now on the first one to be tried
++  reload();
++  tested = name;
++  testing = wifi.start() == QuietWifi::State::Joining;
++  showNotice(testing ? tr(STR_NETWORKS_JOINING) : tr(STR_WEATHER_NO_CONNECTION), testing ? 0 : NOTICE_MS);
++}
++
++void NetworksActivity::openMenu(const int index) {
++  const std::string name = networks[static_cast<size_t>(index)].name;
++  const std::vector<std::string> options = {tr(STR_NETWORKS_USE), tr(STR_NETWORKS_PASSWORD), tr(STR_NETWORKS_REMOVE)};
++  menu.show(name.c_str(), options, 0, [this, name](const int choice) {
++    if (choice == 0) {
++      testNetwork(name);
++    } else if (choice == 1) {
++      enterPassword(name);
++    } else {
++      WIFI_STORE.removeCredential(name);
++      reload();
++      requestUpdate();
++    }
++  });
++  requestUpdate();
++}
++
++void NetworksActivity::searchNearby() {
++  startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput, false),
++                         [this](const ActivityResult&) {
++                           // Saving the network was the purpose; the radio is not needed any more.
++                           if (WiFi.getMode() != WIFI_MODE_NULL) {
++                             WiFi.disconnect(true);
++                             WiFi.mode(WIFI_OFF);
++                           }
++                           reload();
++                           requestUpdate();
++                         });
++}
++
++void NetworksActivity::enterName() {
++  startActivityForResult(
++      std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_NETWORKS_NAME), "", 32, InputType::Text),
++      [this](const ActivityResult& result) {
++        const std::string name = result.isCancelled ? "" : std::get<KeyboardResult>(result.data).text;
++        if (name.find_first_not_of(' ') == std::string::npos) {
++          requestUpdate();
++        } else {
++          enterPassword(name);
++        }
++      });
++}
++
++void NetworksActivity::enterPassword(const std::string& name) {
++  // Shown while typing: a hidden one is hard to get right on this keyboard.
++  startActivityForResult(
++      std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_NETWORKS_PASSWORD), "", 63, InputType::Text),
++      [this, name](const ActivityResult& result) {
++        if (!result.isCancelled) {
++          const bool saved = WIFI_STORE.addCredential(name, std::get<KeyboardResult>(result.data).text);
++          reload();
++          showNotice(saved ? tr(STR_NETWORKS_SAVED) : tr(STR_NETWORKS_FULL), NOTICE_MS);
++        }
++        requestUpdate();
++      });
++}
++
++void NetworksActivity::loop() {
++  if (noticeUntil != 0 && static_cast<int32_t>(millis() - noticeUntil) >= 0) {
++    noticeUntil = 0;
++    RenderLock lock(*this);
++    notice.clear();
++    requestUpdate();
++  }
++  if (testing) {
++    const auto state = wifi.poll();
++    if (state != QuietWifi::State::Joining) {
++      testing = false;
++      const bool ready = state == QuietWifi::State::Ready;
++      const std::string joined = ready ? WIFI_STORE.getLastConnectedSsid() : "";
++      wifi.stop();
++      reload();
++      showNotice(ready ? (std::string(tr(STR_NETWORKS_JOINED)) + " " + joined).c_str() : tr(STR_NETWORKS_NOT_FOUND),
++                 NOTICE_MS);
++    }
++  }
++  if (menu.handleInput(mappedInput, [this] { requestUpdate(); })) return;
++
++  if (TouchHeaderBackButton::wasTapped(mappedInput, TouchHeaderBackButton::standardHeaderRect(renderer)) ||
++      mappedInput.wasReleased(MappedInputManager::Button::Back)) {
++    finish();
++    return;
++  }
++  if (testing) return;
++  const auto tapped = [&](const Rect& rect) { return mappedInput.wasTapInRect(rect.x, rect.y, rect.width, rect.height); };
++  for (int i = 0; i < static_cast<int>(networks.size()); ++i) {
++    if (tapped(rowRect(i))) {
++      openMenu(i);
++      return;
++    }
++  }
++  if (tapped(actionRect(0))) {
++    searchNearby();
++  } else if (tapped(actionRect(1))) {
++    enterName();
++  }
++}
++
++void NetworksActivity::render(RenderLock&&) {
++  if (menu.processRender(renderer, mappedInput)) return;
++  renderer.clearScreen();
++  TouchHeaderBackButton::drawCentered(renderer, TouchHeaderBackButton::standardHeaderRect(renderer), tr(STR_NETWORKS));
++  const int textH = renderer.getLineHeight(UI_10_FONT_ID);
++  const int smallH = renderer.getLineHeight(SMALL_FONT_ID);
++  for (int i = 0; i < static_cast<int>(networks.size()); ++i) {
++    const Rect row = rowRect(i);
++    const auto& network = networks[static_cast<size_t>(i)];
++    if (i > 0) InfoPage::drawDottedRow(renderer, row.x, row.y, row.width);
++    drawLucideIcon(renderer, icon_wifi_24, row.x + 4, row.y + (row.height - ICON) / 2);
++    const int x = row.x + ICON + 20;
++    const int height = textH + (network.preferred ? smallH + 2 : 0);
++    const int y = row.y + (row.height - height) / 2;
++    renderer.drawText(UI_10_FONT_ID, x, y,
++                      renderer.truncatedText(UI_10_FONT_ID, network.name.c_str(), row.x + row.width - x,
++                                             EpdFontFamily::BOLD).c_str(),
++                      true, EpdFontFamily::BOLD);
++    if (network.preferred) renderer.drawText(SMALL_FONT_ID, x, y + textH + 2, tr(STR_NETWORKS_PREFERRED));
++  }
++  const Rect first = actionRect(0);
++  if (networks.empty()) {
++    InfoPage::drawMessage(renderer, tr(STR_NETWORKS_EMPTY));
++  } else {
++    InfoPage::drawCentered(renderer, SMALL_FONT_ID, first.x, first.width, first.y - smallH - 12, tr(STR_NETWORKS_HINT),
++                           false);
++  }
++  const char* labels[ACTIONS] = {tr(STR_NETWORKS_NEARBY), tr(STR_NETWORKS_BY_HAND)};
++  renderer.drawLine(first.x, first.y, first.x + first.width - 1, first.y);
++  for (int i = 0; i < ACTIONS; ++i) {
++    const Rect row = actionRect(i);
++    if (i > 0) InfoPage::drawDottedRow(renderer, row.x, row.y, row.width);
++    InfoPage::drawCentered(renderer, UI_10_FONT_ID, row.x, row.width, row.y + (row.height - textH) / 2, labels[i], true);
++  }
++  if (!notice.empty()) InfoPage::drawNotice(renderer, notice.c_str());
++  renderer.displayBuffer();
++}
+diff --git a/src/activities/network/NetworksActivity.h b/src/activities/network/NetworksActivity.h
+new file mode 100644
+index 000000000..b91e42b76
+--- /dev/null
++++ b/src/activities/network/NetworksActivity.h
+@@ -0,0 +1,46 @@
++#pragma once
++
++#include <string>
++#include <vector>
++
++#include "activities/Activity.h"
++#include "components/OptionPopup.h"
++#include "network/QuietWifi.h"
++
++// Saved Wi-Fi networks and hotspots in one place: choose, test, add, remove.
++// Opened from the panel that a swipe from the top edge pulls down.
++class NetworksActivity final : public Activity {
++ public:
++  NetworksActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
++      : Activity("Networks", renderer, mappedInput) {}
++
++  void onEnter() override;
++  void onExit() override;
++  void loop() override;
++  void render(RenderLock&&) override;
++  bool preventAutoSleep() override { return testing; }
++
++ private:
++  struct Network {
++    std::string name;
++    bool preferred = false;
++  };
++
++  void reload();
++  Rect rowRect(int index) const;
++  Rect actionRect(int index) const;
++  void openMenu(int index);
++  void testNetwork(const std::string& name);
++  void searchNearby();
++  void enterName();
++  void enterPassword(const std::string& name);
++  void showNotice(const char* text, uint32_t milliseconds);
++
++  std::vector<Network> networks;
++  OptionPopup menu;
++  QuietWifi wifi;
++  bool testing = false;
++  std::string tested;
++  std::string notice;
++  uint32_t noticeUntil = 0;
++};
+diff --git a/src/activities/util/FrontlightPanelActivity.cpp b/src/activities/util/FrontlightPanelActivity.cpp
+index 358ef3315..699aa47d1 100644
+--- a/src/activities/util/FrontlightPanelActivity.cpp
++++ b/src/activities/util/FrontlightPanelActivity.cpp
+@@ -15,10 +15,12 @@
+ #include "activities/ActivityManager.h"
+ #include "activities/RenderLock.h"
+ #include "activities/home/BookActions.h"
++#include "activities/network/NetworksActivity.h"
+ #include "activities/settings/SettingsActivity.h"
+ #include "components/DrawerHandle.h"
+ #include "components/HeaderDate.h"
+ #include "components/ReaderBookSummary.h"
++#include "components/TopBar.h"
+ #include "components/TouchHeaderBackButton.h"
+ #include "components/UITheme.h"
+ #include "components/UIThemeTokens.h"
+@@ -46,6 +48,7 @@ constexpr int HEADER_ICON_SIZE = 24;
+ constexpr int HEADER_BUTTON_WIDTH = 64;
+ constexpr int HEADER_CONTENT_BOTTOM_GAP = 8;
+ constexpr int ACTION_BAR_HEIGHT = 58;
++constexpr int QUICK_ACTIONS = 6;
+ 
+ uint8_t percentFromPermille(const int16_t permille) {
+   int value = (static_cast<int>(permille) * 100 + 500) / 1000;
+@@ -272,7 +275,7 @@ void FrontlightPanelActivity::closeSyncDialog() {
+ }
+ 
+ void FrontlightPanelActivity::activateQuickAction(const int index) {
+-  if (index < 0 || index >= 5) return;
++  if (index < 0 || index >= QUICK_ACTIONS) return;
+   if (index == 0 && !context.showReadingStatsAction) return;
+   drawerState.selectedAction = static_cast<int8_t>(index);
+   switch (index) {
+@@ -293,6 +296,10 @@ void FrontlightPanelActivity::activateQuickAction(const int index) {
+     case 4:
+       toggleReaderTouchscreen();
+       return;
++    case 5:
++      startActivityForResult(std::make_unique<NetworksActivity>(renderer, mappedInput),
++                             [this](const ActivityResult&) { close(); });
++      return;
+   }
+ }
+ 
+@@ -506,12 +513,13 @@ void FrontlightPanelActivity::buildPanelScreen(UiApp::ScreenType& screen) {
+   simulatorActionBarTop = actionBar.y;
+ #endif
+   const bool showStats = context.showReadingStatsAction;
+-  const int16_t slotCount = showStats ? 5 : 4;
++  const int16_t slotCount = showStats ? QUICK_ACTIONS : QUICK_ACTIONS - 1;
+   const int16_t slotWidth = static_cast<int16_t>(actionBar.width / slotCount);
+-  const std::array<fui::BitmapRef, 5> icons = {
++  const std::array<fui::BitmapRef, QUICK_ACTIONS> icons = {
+       fui::bitmapFromIcon(icon_reading_stats_24), fui::bitmapFromIcon(icon_transfer_24),
+       fui::bitmapFromIcon(icon_tabler_moon_filled_24), fui::bitmapFromIcon(icon_sliders_horizontal_24),
+-      fui::bitmapFromIcon(SETTINGS.disableReaderTouchscreen ? icon_device_tablet_off_24 : icon_device_tablet_24)};
++      fui::bitmapFromIcon(SETTINGS.disableReaderTouchscreen ? icon_device_tablet_off_24 : icon_device_tablet_24),
++      fui::bitmapFromIcon(icon_wifi_24)};
+   for (int16_t slotIndex = 0; slotIndex < slotCount; ++slotIndex) {
+     const int16_t i = showStats ? slotIndex : slotIndex + 1;
+     const int16_t x = static_cast<int16_t>(actionBar.x + slotIndex * slotWidth);
+@@ -587,6 +595,8 @@ void FrontlightPanelActivity::drawHeader() {
+   } else if (context.activeReaderBook && !context.bookTitle.empty()) {
+     title = context.bookTitle.c_str();
+     titleFontId = renderer.filenameFontId(UI_10_FONT_ID);
++  } else if (TopBar::isUsed()) {
++    title = tr(STR_QUICK_PANEL);  // The line above has the date
+   } else if (formatHeaderDateText(date, sizeof(date))) {
+     title = date;
+     titleFontId = UI_10_FONT_ID;
+diff --git a/src/main.cpp b/src/main.cpp
+index d48434ba0..e092fc7c3 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -97,6 +97,7 @@ inline esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause() { return ESP_SLEEP_
+ #include "CrossPointSettings.h"
+ #include "InkQuestProfile.h"
+ #include "network/HomeWeather.h"
++#include "network/WifiCard.h"
+ #include "CrossPointState.h"
+ #include "DeviceCapabilities.h"
+ #include "FilenameFontSystem.h"
+@@ -1821,6 +1822,7 @@ void setup() {
+   SETTINGS.loadFromFile();
+   applyInkQuestProfileOnce();
+   HomeWeather::shared().load();
++  WifiCard::importNetworks();
+ #if FREEINK_DEVICE_EEGO_A4
+   // Up + Down resets EEGO, so every boot must restore touch as the recovery path.
+   SETTINGS.disableReaderTouchscreen = 0;
+diff --git a/src/network/QuietWifi.cpp b/src/network/QuietWifi.cpp
+index 0e0a38508..e657a260b 100644
+--- a/src/network/QuietWifi.cpp
++++ b/src/network/QuietWifi.cpp
+@@ -3,11 +3,22 @@
+ #include <Logging.h>
+ #include <WiFi.h>
+ 
++#include <algorithm>
++
+ #include "WifiCredentialStore.h"
+ #include "WifiUtils.h"
+ 
+ namespace {
+ constexpr uint32_t JOIN_TIMEOUT_MS = 12000;
++constexpr uint32_t FIRST_TIMEOUT_MS = 7000;  // While another saved network may be closer
++constexpr uint32_t SCAN_TIMEOUT_MS = 8000;
++constexpr uint32_t SETTLE_MS = 700;  // The status of the previous attempt may linger
++}  // namespace
++
++void QuietWifi::join(const std::string& ssid, const std::string& password) {
++  joining = ssid;
++  WiFi.begin(ssid.c_str(), password.c_str());
++  stepStarted = millis();
+ }
+ 
+ QuietWifi::State QuietWifi::start() {
+@@ -23,27 +34,92 @@ QuietWifi::State QuietWifi::start() {
+     return state = State::Failed;
+   }
+   ownsConnection = true;
+-  WiFi.begin(credential->ssid.c_str(), credential->password.c_str());
+-  joinStarted = millis();
++  scanning = scanned = false;
++  candidates.clear();
++  join(credential->ssid, credential->password);
+   return state = State::Joining;
+ }
+ 
++void QuietWifi::readScan(const int count) {
++  std::vector<std::pair<int, std::string>> found;
++  for (int i = 0; i < count; ++i) {
++    const std::string ssid = WiFi.SSID(i).c_str();
++    if (ssid.empty() || ssid == joining || !WIFI_STORE.hasSavedCredential(ssid)) continue;
++    const int strength = WiFi.RSSI(i);
++    const auto same = std::find_if(found.begin(), found.end(), [&](const auto& entry) { return entry.second == ssid; });
++    if (same == found.end()) {
++      found.emplace_back(strength, ssid);
++    } else {
++      same->first = std::max(same->first, strength);
++    }
++  }
++  std::sort(found.begin(), found.end());
++  candidates.clear();
++  for (auto& entry : found) candidates.push_back(std::move(entry.second));
++  WiFi.scanDelete();
++  LOG_INF("WIFI", "%u other saved networks nearby", static_cast<unsigned>(candidates.size()));
++}
++
++QuietWifi::State QuietWifi::tryNext() {
++  if (!scanned && WIFI_STORE.getCredentialCount() > 1) {
++    scanned = true;
++    WiFi.disconnect(false);
++    scanning = true;
++    stepStarted = millis();
++    WiFi.scanNetworks(true);
++    return state;
++  }
++  while (!candidates.empty()) {
++    const auto credential = WIFI_STORE.findCredential(candidates.back());
++    candidates.pop_back();
++    if (!credential) continue;
++    WiFi.disconnect(false);
++    join(credential->ssid, credential->password);
++    return state;
++  }
++  return fail();
++}
++
++QuietWifi::State QuietWifi::fail() {
++  LOG_INF("WIFI", "Background join failed");
++  stop();
++  return state = State::Failed;
++}
++
+ QuietWifi::State QuietWifi::poll() {
+   if (state != State::Joining && state != State::Ready) return state;
+-  if (hasActiveStationWifiConnection()) return state = State::Ready;
+-  if (state == State::Ready || millis() - joinStarted >= JOIN_TIMEOUT_MS) {
+-    LOG_INF("WIFI", "Background join failed");
+-    stop();
+-    state = State::Failed;
++  if (!scanning && hasActiveStationWifiConnection()) {
++    if (state == State::Joining && !joining.empty() && joining != WIFI_STORE.getLastConnectedSsid()) {
++      WIFI_STORE.setLastConnectedSsid(joining);  // First choice next time
++    }
++    return state = State::Ready;
++  }
++  if (state == State::Ready) return fail();
++
++  const uint32_t elapsed = millis() - stepStarted;
++  if (scanning) {
++    const int count = WiFi.scanComplete();
++    if (count < 0 && elapsed < SCAN_TIMEOUT_MS) return state;
++    scanning = false;
++    readScan(count);
++    return tryNext();
++  }
++  const bool alternatives = !scanned && WIFI_STORE.getCredentialCount() > 1;
++  const auto status = WiFi.status();
++  const bool refused = elapsed >= SETTLE_MS && (status == WL_NO_SSID_AVAIL || status == WL_CONNECT_FAILED);
++  if (elapsed >= (alternatives ? FIRST_TIMEOUT_MS : JOIN_TIMEOUT_MS) || (refused && (alternatives || scanned))) {
++    return tryNext();
+   }
+   return state;
+ }
+ 
+ void QuietWifi::stop() {
+   if (ownsConnection) {
++    if (scanning) WiFi.scanDelete();
+     WiFi.disconnect(true);
+     WiFi.mode(WIFI_OFF);
+     ownsConnection = false;
+   }
++  scanning = false;
+   state = State::Off;
+ }
+diff --git a/src/network/QuietWifi.h b/src/network/QuietWifi.h
+index 2c01a54a8..dfce900ba 100644
+--- a/src/network/QuietWifi.h
++++ b/src/network/QuietWifi.h
+@@ -1,9 +1,13 @@
+ #pragma once
+ 
+ #include <cstdint>
++#include <string>
++#include <vector>
+ 
+-// Joins the last used Wi-Fi in the background, without a screen of its own, and
+-// switches the radio off again afterwards. An existing connection is left alone.
++// Joins a saved Wi-Fi in the background, without a screen of its own, and
++// switches the radio off again afterwards. The last used network comes first;
++// when it is out of reach, the strongest saved one nearby takes over, such as
++// the hotspot of the phone. An existing connection is left alone.
+ class QuietWifi {
+  public:
+   enum class State : uint8_t { Off, Joining, Ready, NoNetwork, Failed };
+@@ -16,7 +20,17 @@ class QuietWifi {
+   void stop();
+ 
+  private:
++  void join(const std::string& ssid, const std::string& password);
++  // Joins the next candidate, or scans for candidates once.
++  State tryNext();
++  void readScan(int count);
++  State fail();
++
+   State state = State::Off;
+   bool ownsConnection = false;
+-  uint32_t joinStarted = 0;
++  bool scanning = false;
++  bool scanned = false;
++  uint32_t stepStarted = 0;
++  std::string joining;
++  std::vector<std::string> candidates;  // Weakest first
+ };
+diff --git a/src/network/WifiCard.cpp b/src/network/WifiCard.cpp
+new file mode 100644
+index 000000000..bb8d7e728
+--- /dev/null
++++ b/src/network/WifiCard.cpp
+@@ -0,0 +1,57 @@
++#include "WifiCard.h"
++
++#include <HalStorage.h>
++#include <Logging.h>
++
++#include <algorithm>
++#include <string>
++
++#include "WifiCredentialStore.h"
++
++namespace {
++constexpr char DIRECTORY[] = "/InkQuest";
++constexpr char PATH[] = "/InkQuest/wlan.txt";
++constexpr char HELP[] =
++    "# WLAN und Hotspots fuer InkQuest\r\n"
++    "# Je Zeile ein Netz: Name;Passwort\r\n"
++    "# Beispiel: Mein Handy;geheim1234\r\n"
++    "# InkQuest uebernimmt die Zeilen beim naechsten Start und loescht sie hier wieder.\r\n";
++}  // namespace
++
++namespace WifiCard {
++void prepareFile() {
++  if (Storage.exists(PATH)) return;
++  Storage.mkdir(DIRECTORY);
++  if (!Storage.writeFile(PATH, HELP)) LOG_ERR("WIFI", "Cannot write %s", PATH);
++}
++
++int importNetworks() {
++  std::string text;
++  if (!Storage.exists(PATH) || !Storage.readFileToString("WIFI", PATH, 4096, text)) return 0;
++  if (text.compare(0, 3, "\xEF\xBB\xBF") == 0) text.erase(0, 3);
++  int added = 0;
++  bool found = false;
++  std::string kept;
++  for (size_t at = 0; at < text.size();) {
++    const size_t end = std::min(text.find('\n', at), text.size());
++    std::string line = text.substr(at, end - at);
++    at = end + 1;
++    while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
++    if (line.empty() || line[0] == '#') continue;
++    const size_t separator = line.find(';');
++    const std::string name = line.substr(0, separator);
++    const std::string password = separator == std::string::npos ? "" : line.substr(separator + 1);
++    if (name.empty() || name.size() > 32) continue;
++    found = true;
++    if (WIFI_STORE.addCredential(name, password)) {
++      ++added;
++    } else {
++      kept += line + "\r\n";  // No room left: the line stays for later
++    }
++  }
++  if (found && !Storage.writeFile(PATH, (std::string(HELP) + kept).c_str())) {
++    LOG_ERR("WIFI", "Cannot clear %s", PATH);
++  }
++  return added;
++}
++}  // namespace WifiCard
+diff --git a/src/network/WifiCard.h b/src/network/WifiCard.h
+new file mode 100644
+index 000000000..96483baa4
+--- /dev/null
++++ b/src/network/WifiCard.h
+@@ -0,0 +1,10 @@
++#pragma once
++
++// Networks typed on a computer: every line "Name;Password" in /InkQuest/wlan.txt
++// is taken over and then removed from the file, so that no password stays there.
++namespace WifiCard {
++// Returns how many networks were added.
++int importNetworks();
++// Writes the file with its explanation when it is missing.
++void prepareFile();
++}  // namespace WifiCard
+-- 
+2.43.0
+

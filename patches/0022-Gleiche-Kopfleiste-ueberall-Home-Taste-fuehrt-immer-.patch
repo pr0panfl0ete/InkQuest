@@ -1,0 +1,1089 @@
+From 078967197d20355233a23270c190ad597cf5b4cf Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 2 Jan 2027 12:21:15 +0100
+Subject: [PATCH] Gleiche Kopfleiste ueberall, Home-Taste fuehrt immer zum
+ Start, Aktualisieren auf allen Seiten
+
+---
+ src/InkQuestProfile.cpp                       |  19 +--
+ src/SettingsList.h                            |   2 +-
+ src/activities/ActivityManager.cpp            |  12 +-
+ src/activities/ActivityManager.h              |   2 +
+ src/activities/home/HomeActivity.cpp          |   2 +-
+ src/activities/home/HomeActivity.h            |   2 +-
+ .../reader/ControlsOptionsActivity.h          |   1 -
+ src/activities/reader/XtcReaderMenuActivity.h |   1 -
+ .../settings/StatusBarSettingsActivity.cpp    |   7 +-
+ .../settings/TtfRenderOptionsActivity.h       |   1 -
+ src/activities/util/FootballActivity.cpp      |  22 +++-
+ src/activities/util/FootballActivity.h        |   1 +
+ src/activities/util/NewspaperActivity.cpp     |  38 ++++--
+ src/activities/util/NewspaperActivity.h       |   4 +
+ src/activities/util/WeatherActivity.cpp       |  47 ++++++--
+ src/activities/util/WeatherActivity.h         |   5 +
+ src/activities/util/WikipediaActivity.cpp     |  12 +-
+ src/activities/util/WikipediaActivity.h       |   3 +
+ src/components/StatsHomeUi.cpp                | 110 +-----------------
+ src/components/StatsHomeUi.h                  |   6 +-
+ src/components/TopBar.cpp                     |  94 +++++++++++++++
+ src/components/TopBar.h                       |  14 +++
+ src/components/TouchHeaderBackButton.cpp      |  25 +++-
+ src/components/TouchHeaderBackButton.h        |   2 +
+ src/components/themes/BaseTheme.cpp           |  10 ++
+ src/main.cpp                                  |  10 +-
+ src/network/HomeWeather.cpp                   |   5 +
+ src/network/HomeWeather.h                     |   3 +
+ 28 files changed, 306 insertions(+), 154 deletions(-)
+ create mode 100644 src/components/TopBar.cpp
+ create mode 100644 src/components/TopBar.h
+
+diff --git a/src/InkQuestProfile.cpp b/src/InkQuestProfile.cpp
+index d0309940a..ab93de297 100644
+--- a/src/InkQuestProfile.cpp
++++ b/src/InkQuestProfile.cpp
+@@ -27,19 +27,22 @@ void applyFirstProfile() {
+ 
+ void applyInkQuestProfileOnce() {
+   constexpr char MARKER[] = "/.crosspoint/inkquest_profile";
+-  constexpr char CURRENT = '4';
++  constexpr char CURRENT = '5';
+   std::string applied;
+   if (Storage.exists(MARKER)) Storage.readFileToString("PROF", MARKER, 8, applied);
+   const char previous = applied.empty() ? '0' : applied[0];
+   if (previous >= CURRENT) return;
+ 
+-  // Since 3, again since 4: German, whatever an older language pack left behind.
+-  snprintf(SETTINGS.languageCode, sizeof(SETTINGS.languageCode), "DE");
+-  SETTINGS.languageCacheGeneration = 0;
++  if (previous < '4') {
++    // Since 3, again since 4: German, whatever an older language pack left behind.
++    snprintf(SETTINGS.languageCode, sizeof(SETTINGS.languageCode), "DE");
++    SETTINGS.languageCacheGeneration = 0;
++  }
++  // Since 5 every page outside a book shows the line of Home, see TopBar.
++  SETTINGS.displayStatusBar.slots = {ReaderStatusBarItem::Battery, ReaderStatusBarItem::Date,
++                                     ReaderStatusBarItem::Clock};
++  SETTINGS.displayStatusBarTextSize = 0;
+   if (previous < '3') {
+-    // Same order as the status row on Home.
+-    SETTINGS.displayStatusBar.slots = {ReaderStatusBarItem::Battery, ReaderStatusBarItem::Date,
+-                                       ReaderStatusBarItem::Clock};
+     // Since 2: Home needs the daily counters and shows the clock.
+     SETTINGS.trackReadingStats = 1;
+     SETTINGS.hideClock = CrossPointSettings::HIDE_CLOCK_NEVER;
+@@ -47,7 +50,7 @@ void applyInkQuestProfileOnce() {
+   if (previous < '1') applyFirstProfile();
+ 
+   // Without the marker the profile is applied again, so write it only after the settings.
+-  if (!SETTINGS.saveToFile() || !Storage.writeFile(MARKER, "4")) {
++  if (!SETTINGS.saveToFile() || !Storage.writeFile(MARKER, "5")) {
+     LOG_ERR("PROF", "Cannot save InkQuest profile");
+   }
+ }
+diff --git a/src/SettingsList.h b/src/SettingsList.h
+index 2522198fc..9d2f0ee8c 100644
+--- a/src/SettingsList.h
++++ b/src/SettingsList.h
+@@ -546,7 +546,7 @@ inline void appendShortcutOptions(SettingInfo& setting, const ShortcutOptionCata
+   setting.enumRawValues.reserve(QuickActions::shortcutActionOrder.size() + 3 + extraOptions);
+ 
+   if (catalog == ShortcutOptionCatalog::HomeButton) {
+-    setting.enumValues.push_back(StrId::STR_BACK_HOME);
++    setting.enumValues.push_back(StrId::STR_HOME);
+     setting.enumRawValues.push_back(CrossPointSettings::HOME_BUTTON_BACK_HOME);
+     setting.enumValues.push_back(StrId::STR_HOME_READER);
+     setting.enumRawValues.push_back(CrossPointSettings::HOME_READER);
+diff --git a/src/activities/ActivityManager.cpp b/src/activities/ActivityManager.cpp
+index 0d50a5cd8..2f4a801f8 100644
+--- a/src/activities/ActivityManager.cpp
++++ b/src/activities/ActivityManager.cpp
+@@ -908,7 +908,17 @@ bool ActivityManager::handleGlobalHomeGesture() {
+     return true;
+   }
+ 
+-  return handleHomeButtonBackOrHome();
++  return goHomeFromHomeKey();
++}
++
++bool ActivityManager::goHomeFromHomeKey() {
++  if (!currentActivity || pendingAction != PendingAction::None || currentActivity->isHomeActivity()) {
++    return false;
++  }
++  // Settings pages write their changes when they are left with Back.
++  persistGlobalSettings();
++  goHome();
++  return true;
+ }
+ 
+ bool ActivityManager::handleHomeButtonBackOrHome() {
+diff --git a/src/activities/ActivityManager.h b/src/activities/ActivityManager.h
+index a2ba67a36..57db55e1e 100644
+--- a/src/activities/ActivityManager.h
++++ b/src/activities/ActivityManager.h
+@@ -243,6 +243,8 @@ class ActivityManager {
+   const Activity* inputActivity() const { return currentActivity.get(); }
+   bool openReaderSettingsForTouchscreenEscapeHatch();
+   bool handleHomeButtonBackOrHome();
++  // The Home key: straight to Home from any depth. Back steps through the pages.
++  bool goHomeFromHomeKey();
+   bool openReaderMenuFromShortcut();
+   bool handleShortcutAction(uint8_t action);
+   bool hasActivityNamed(const char* activityName) const;
+diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
+index d2946fc96..7194af3f6 100644
+--- a/src/activities/home/HomeActivity.cpp
++++ b/src/activities/home/HomeActivity.cpp
+@@ -873,7 +873,7 @@ void HomeActivity::onEnter() {
+   hasPlugins = SETTINGS.pluginsEnabled != 0;
+   if (UITheme::hasCoverGridHome()) {
+     if (UITheme::hasReadingHome()) {
+-      auto statsHome = makeUniqueNoThrow<StatsHomeUi>(renderer, weather);
++      auto statsHome = makeUniqueNoThrow<StatsHomeUi>(renderer);
+       weather.load();
+       weatherCheckPending = true;
+       statsHomeUi = statsHome.get();
+diff --git a/src/activities/home/HomeActivity.h b/src/activities/home/HomeActivity.h
+index 074fd6c12..50f5b10b6 100644
+--- a/src/activities/home/HomeActivity.h
++++ b/src/activities/home/HomeActivity.h
+@@ -41,7 +41,7 @@ class HomeActivity final : public Activity {
+   ButtonNavigator buttonNavigator;
+   std::unique_ptr<CoverGridHomeUi> coverGridUi;
+   StatsHomeUi* statsHomeUi = nullptr;  // Set when coverGridUi is the statistics Home; owned there
+-  HomeWeather weather;
++  HomeWeather& weather = HomeWeather::shared();
+   bool weatherCheckPending = false;
+   bool gridHasContinueReading = false;
+   int selectorIndex = 0;
+diff --git a/src/activities/reader/ControlsOptionsActivity.h b/src/activities/reader/ControlsOptionsActivity.h
+index 15d26a2e7..379d3016c 100644
+--- a/src/activities/reader/ControlsOptionsActivity.h
++++ b/src/activities/reader/ControlsOptionsActivity.h
+@@ -62,5 +62,4 @@ class ControlsOptionsActivity final : public Activity {
+   void loop() override;
+   void render(RenderLock&&) override;
+   bool allowPowerAsConfirmInReaderMode() const override { return true; }
+-  bool allowGlobalHomeGesture() const override { return false; }
+ };
+diff --git a/src/activities/reader/XtcReaderMenuActivity.h b/src/activities/reader/XtcReaderMenuActivity.h
+index ef4aaec5c..8ba171a8a 100644
+--- a/src/activities/reader/XtcReaderMenuActivity.h
++++ b/src/activities/reader/XtcReaderMenuActivity.h
+@@ -35,7 +35,6 @@ class XtcReaderMenuActivity final : public Activity {
+   void render(RenderLock&&) override;
+   bool isReaderActivity() const override { return true; }
+   bool allowPowerAsConfirmInReaderMode() const override { return true; }
+-  bool allowGlobalHomeGesture() const override { return false; }
+ 
+  private:
+   using UiHost = UiAppHost<9, 2>;
+diff --git a/src/activities/settings/StatusBarSettingsActivity.cpp b/src/activities/settings/StatusBarSettingsActivity.cpp
+index 1b1c1b94c..57144b560 100644
+--- a/src/activities/settings/StatusBarSettingsActivity.cpp
++++ b/src/activities/settings/StatusBarSettingsActivity.cpp
+@@ -11,6 +11,7 @@
+ 
+ #include "CrossPointSettings.h"
+ #include "MappedInputManager.h"
++#include "components/TopBar.h"
+ #include "components/TouchHeaderBackButton.h"
+ #include "components/UITheme.h"
+ #include "components/UiAppHelpers.h"
+@@ -617,7 +618,11 @@ void StatusBarSettingsActivity::render(RenderLock&&) {
+     content.previewClock = "12:34";
+     content.previewOriginY = previewOriginY;
+     const auto displayConfig = SETTINGS.displayStatusBar.asReaderConfig();
+-    GUI.drawReaderStatusBar(renderer, position, content, displayContext ? &displayConfig : nullptr);
++    if (displayContext && TopBar::isUsed()) {
++      GUI.drawDisplayStatusBar(renderer, 0);
++    } else {
++      GUI.drawReaderStatusBar(renderer, position, content, displayContext ? &displayConfig : nullptr);
++    }
+   }
+   renderer.displayBuffer();
+ }
+diff --git a/src/activities/settings/TtfRenderOptionsActivity.h b/src/activities/settings/TtfRenderOptionsActivity.h
+index 333bf670b..a4efd522d 100644
+--- a/src/activities/settings/TtfRenderOptionsActivity.h
++++ b/src/activities/settings/TtfRenderOptionsActivity.h
+@@ -70,7 +70,6 @@ class TtfRenderOptionsActivity final : public Activity {
+   void render(RenderLock&&) override;
+   bool isReaderActivity() const override { return readerMode_; }
+   bool allowPowerAsConfirmInReaderMode() const override { return readerMode_; }
+-  bool allowGlobalHomeGesture() const override { return false; }
+ };
+ 
+ #endif
+diff --git a/src/activities/util/FootballActivity.cpp b/src/activities/util/FootballActivity.cpp
+index 9ed121cd9..90e1dc2e1 100644
+--- a/src/activities/util/FootballActivity.cpp
++++ b/src/activities/util/FootballActivity.cpp
+@@ -308,6 +308,12 @@ void FootballActivity::showNotice(const char* text, const uint32_t milliseconds)
+ }
+ 
+ void FootballActivity::refresh(const bool requestedByUser) {
++  if (requestedByUser && schedule.busy()) {
++    // Something else is being loaded: refresh as soon as that is done.
++    refreshPending = true;
++    showNotice(tr(STR_INFO_REFRESHING), 0);
++    return;
++  }
+   // On the matchday page only that matchday is of interest.
+   const bool started = requestedByUser && view == View::Round
+                            ? schedule.startRounds(shownRound, true)
+@@ -353,12 +359,18 @@ void FootballActivity::pollNetwork() {
+           std::find_if(after.begin(), after.end(), [&](const Match& match) { return match.id == openedId; });
+       if (same != after.end()) openedMatch = static_cast<int>(same - after.begin());
+       if (view == View::Match && !shownMatch()) view = View::Fixtures;
++      if (view == View::Match && announce) matchPending = true;  // Its figures may be new, too
+       if (view == View::Scorers && schedule.scorers().empty()) schedule.countScorers();
+       showNext();
+     }
+     finished();
+     return;
+   }
++  if (refreshPending) {
++    refreshPending = false;
++    refresh(true);
++    return;
++  }
+   if (roundPending) {
+     roundPending = false;
+     if (view == View::Round) schedule.startRounds(shownRound, false);
+@@ -486,9 +498,8 @@ void FootballActivity::loop() {
+     }
+     return;
+   }
+-  const bool isTab = static_cast<int>(view) < TABS;
+   const Rect action = TouchHeaderBackButton::trailingTouchRect(header);
+-  if (isTab && mappedInput.wasTapInRect(action.x, action.y, action.width, action.height)) {
++  if (view != View::Article && mappedInput.wasTapInRect(action.x, action.y, action.width, action.height)) {
+     if (view == View::News) {
+       loadNews(false);
+     } else {
+@@ -1305,7 +1316,8 @@ void FootballActivity::render(RenderLock&&) {
+   const Rect header = TouchHeaderBackButton::standardHeaderRect(renderer);
+   const auto& matches = schedule.matches();
+   if (const Match* match = view == View::Match ? shownMatch() : nullptr) {
+-    TouchHeaderBackButton::draw(renderer, header, matchTitle(*match).c_str(), false);
++    TouchHeaderBackButton::drawCentered(renderer, header, matchTitle(*match).c_str());
++    TouchHeaderBackButton::drawTrailingIcon(renderer, header, icon_refresh_cw_32);
+     const char* labels[] = {match->goalsHome >= 0 ? tr(STR_TEAM_REPORT) : tr(STR_TEAM_PREVIEW), tr(STR_TEAM_DUEL)};
+     drawTabRow(labels, 2, showsDuel ? 1 : 0);
+     if (showsDuel) {
+@@ -1317,12 +1329,12 @@ void FootballActivity::render(RenderLock&&) {
+     return;
+   }
+   if (view == View::Article) {
+-    TouchHeaderBackButton::draw(renderer, header, NEWS_NAME, false);
++    TouchHeaderBackButton::drawCentered(renderer, header, NEWS_NAME);
+     pager.draw();
+     renderer.displayBuffer();
+     return;
+   }
+-  TouchHeaderBackButton::draw(renderer, header, TEAM_NAME, false, TouchHeaderBackButton::TRAILING_ACTION_RESERVE);
++  TouchHeaderBackButton::drawCentered(renderer, header, TEAM_NAME);
+   TouchHeaderBackButton::drawTrailingIcon(renderer, header, icon_refresh_cw_32);
+   drawTabs();
+   if (view == View::News) {
+diff --git a/src/activities/util/FootballActivity.h b/src/activities/util/FootballActivity.h
+index cf1394c3c..ed0137f4b 100644
+--- a/src/activities/util/FootballActivity.h
++++ b/src/activities/util/FootballActivity.h
+@@ -83,6 +83,7 @@ class FootballActivity final : public Activity {
+   View matchOrigin = View::Fixtures;
+   int shownRound = 0;
+   bool roundPending = false;
++  bool refreshPending = false;  // Asked for while something else was loading
+   bool matchPending = false;
+   bool scorersPending = false;
+   bool showsDuel = false;  // Second tab of the match page
+diff --git a/src/activities/util/NewspaperActivity.cpp b/src/activities/util/NewspaperActivity.cpp
+index 6293acfe7..482b7b4f0 100644
+--- a/src/activities/util/NewspaperActivity.cpp
++++ b/src/activities/util/NewspaperActivity.cpp
+@@ -55,7 +55,12 @@ void NewspaperActivity::showNotice(const char* text, const uint32_t milliseconds
+ }
+ 
+ void NewspaperActivity::refresh(const bool requestedByUser) {
+-  if (paper.isLoadingEdition() || (!requestedByUser && !paper.isOld())) return;
++  if (!requestedByUser && (paper.isLoadingEdition() || !paper.isOld())) return;
++  if (paper.isLoadingEdition()) {
++    announce = true;
++    showNotice(tr(STR_INFO_REFRESHING), 0);
++    return;
++  }
+   const bool started = paper.startEdition();
+   announce = requestedByUser && started;
+   if (requestedByUser) {
+@@ -81,6 +86,7 @@ void NewspaperActivity::pollNetwork() {
+   }
+   if (event == Newspaper::Event::Article) {
+     const Article* article = reading ? openedArticle() : nullptr;
++    articleLoading = false;
+     if (!article) return;
+     showText(*article, article->complete ? "" : excerptNote());
+     requestUpdate();
+@@ -158,18 +164,30 @@ void NewspaperActivity::openArticle(const int section, const int index) {
+     openedTitle = article.title;
+     openedSource = article.source;
+   }
+-  const bool loading = !article.complete && paper.startArticle(article);
++  reading = true;
++  loadPage(article);
++}
++
++void NewspaperActivity::loadPage(const Article& article) {
++  articleLoading = !article.complete && paper.startArticle(article);
++  const bool loading = articleLoading;
+   showText(article, article.complete       ? ""
+                     : loading              ? tr(STR_NEWS_LOADING_ARTICLE)
+                     : article.link.empty() ? tr(STR_NEWS_EXCERPT_ONLY)
+                                            : statusText());
+-  reading = true;
+   requestUpdate();
+ }
+ 
++// A complete article has nothing more to fetch.
++bool NewspaperActivity::canReload() const {
++  const Article* article = reading && !articleLoading ? openedArticle() : nullptr;
++  return article && !article->complete && !article->link.empty();
++}
++
+ void NewspaperActivity::closeArticle() {
+   paper.cancelArticle();
+   RenderLock lock(*this);
++  articleLoading = false;
+   reading = false;
+   pager.clear();
+   requestUpdate();
+@@ -293,8 +311,12 @@ void NewspaperActivity::loop() {
+     return;
+   }
+   const Rect action = TouchHeaderBackButton::trailingTouchRect(header);
+-  if (!reading && mappedInput.wasTapInRect(action.x, action.y, action.width, action.height)) {
+-    refresh(true);
++  if (mappedInput.wasTapInRect(action.x, action.y, action.width, action.height)) {
++    if (!reading) {
++      refresh(true);
++    } else if (canReload()) {
++      loadPage(*openedArticle());
++    }
+     return;
+   }
+ 
+@@ -417,13 +439,13 @@ void NewspaperActivity::render(RenderLock&&) {
+   renderer.clearScreen();
+   const Rect header = TouchHeaderBackButton::standardHeaderRect(renderer);
+   if (reading) {
+-    TouchHeaderBackButton::draw(renderer, header, openedSource.c_str(), false);
++    TouchHeaderBackButton::drawCentered(renderer, header, openedSource.c_str());
++    if (canReload()) TouchHeaderBackButton::drawTrailingIcon(renderer, header, icon_refresh_cw_32);
+     pager.draw();
+     renderer.displayBuffer();
+     return;
+   }
+-  TouchHeaderBackButton::draw(renderer, header, tr(STR_NEWSPAPER), false,
+-                              TouchHeaderBackButton::TRAILING_ACTION_RESERVE);
++  TouchHeaderBackButton::drawCentered(renderer, header, tr(STR_NEWSPAPER));
+   TouchHeaderBackButton::drawTrailingIcon(renderer, header, icon_refresh_cw_32);
+   for (int i = 0; i < tabCount(); ++i) {
+     const Rect rect = tabRect(i);
+diff --git a/src/activities/util/NewspaperActivity.h b/src/activities/util/NewspaperActivity.h
+index 6214f79f1..491639d78 100644
+--- a/src/activities/util/NewspaperActivity.h
++++ b/src/activities/util/NewspaperActivity.h
+@@ -30,6 +30,9 @@ class NewspaperActivity final : public Activity {
+   void openTab(int index);
+   void openArticle(int section, int index);
+   void closeArticle();
++  bool canReload() const;
++  // Loads the page of the opened article, or says why not.
++  void loadPage(const Article& article);
+   // note is the line below the text, such as "loading"; it may be empty.
+   void showText(const Article& article, const std::string& note);
+   std::string excerptNote() const;
+@@ -55,6 +58,7 @@ class NewspaperActivity final : public Activity {
+   int tab = 0;  // 0 is the front page
+   int topRow = 0;
+   bool reading = false;
++  bool articleLoading = false;
+   std::string openedLink;
+   std::string openedTitle;
+   std::string openedSource;
+diff --git a/src/activities/util/WeatherActivity.cpp b/src/activities/util/WeatherActivity.cpp
+index 42ec64e9d..a2f4b821c 100644
+--- a/src/activities/util/WeatherActivity.cpp
++++ b/src/activities/util/WeatherActivity.cpp
+@@ -23,6 +23,7 @@ constexpr int SHOWN_HOURS = 24;
+ constexpr int GROUP_HOURS = 3;  // One symbol, temperature and chance of rain for three hours
+ constexpr int DAY_ROW_HEIGHT = 38;
+ constexpr int SYMBOL = 32;
++constexpr uint32_t NOTICE_MS = 1500;
+ constexpr int MIN_HOURS_HEIGHT = 190;
+ constexpr int MIN_RAIN_SCALE = 20;  // Tenths of a millimetre: drizzle must not look like a downpour
+ 
+@@ -67,12 +68,9 @@ void WeatherActivity::editPlace() {
+ void WeatherActivity::openMenu() {
+   std::string title = weather.placeName();
+   if (!weather.placeRegion().empty()) title += ", " + weather.placeRegion();
+-  const std::vector<std::string> options = {tr(STR_WEATHER_REFRESH_NOW), tr(STR_WEATHER_CHANGE_PLACE),
+-                                            tr(STR_WEATHER_REMOVE)};
++  const std::vector<std::string> options = {tr(STR_WEATHER_CHANGE_PLACE), tr(STR_WEATHER_REMOVE)};
+   menu.show(title.c_str(), options, 0, [this](const int choice) {
+     if (choice == 0) {
+-      weather.start(true);
+-    } else if (choice == 1) {
+       editPlace();
+     } else {
+       weather.setPlace("");
+@@ -82,6 +80,21 @@ void WeatherActivity::openMenu() {
+   requestUpdate();
+ }
+ 
++void WeatherActivity::showNotice(const char* text, const uint32_t milliseconds) {
++  {
++    RenderLock lock(*this);
++    notice = text;
++    noticeUntil = milliseconds == 0 ? 0 : std::max<uint32_t>(1, millis() + milliseconds);
++  }
++  requestUpdate();
++}
++
++void WeatherActivity::refresh() {
++  weather.start(true);
++  announce = weather.busy();
++  showNotice(announce ? tr(STR_INFO_REFRESHING) : statusText(), announce ? 0 : NOTICE_MS);
++}
++
+ void WeatherActivity::loop() {
+   if (!weather.hasPlace()) return;
+   if (checkPending) {
+@@ -93,6 +106,17 @@ void WeatherActivity::loop() {
+   int x = 0;
+   int y = 0;
+   if (weather.poll(!menu.isActive() && !mappedInput.wasScreenTouchDown(x, y)) == HomeWeather::Event::Repaint) {
++    if (announce) {
++      announce = false;
++      const char* problem = statusText();
++      showNotice(problem[0] ? problem : tr(STR_INFO_REFRESHED), NOTICE_MS);
++    }
++    requestUpdate();
++  }
++  if (noticeUntil != 0 && static_cast<int32_t>(millis() - noticeUntil) >= 0) {
++    noticeUntil = 0;
++    RenderLock lock(*this);
++    notice.clear();
+     requestUpdate();
+   }
+   if (menu.handleInput(mappedInput, [this] { requestUpdate(); })) return;
+@@ -104,7 +128,13 @@ void WeatherActivity::loop() {
+     return;
+   }
+   const Rect action = TouchHeaderBackButton::trailingTouchRect(header);
+-  if (mappedInput.wasTapInRect(action.x, action.y, action.width, action.height) ||
++  if (mappedInput.wasTapInRect(action.x, action.y, action.width, action.height)) {
++    refresh();
++    return;
++  }
++  // The name of the place opens its menu.
++  const int nameX = header.x + action.width;
++  if (mappedInput.wasTapInRect(nameX, action.y, action.x - nameX, action.height) ||
+       mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+     openMenu();
+   }
+@@ -243,13 +273,13 @@ void WeatherActivity::render(RenderLock&&) {
+   if (!weather.hasPlace() || menu.processRender(renderer, mappedInput)) return;
+   renderer.clearScreen();
+   const Rect header = TouchHeaderBackButton::standardHeaderRect(renderer);
+-  TouchHeaderBackButton::draw(renderer, header, weather.placeName().c_str(), false,
+-                              TouchHeaderBackButton::TRAILING_ACTION_RESERVE);
+-  TouchHeaderBackButton::drawTrailingIcon(renderer, header, icon_ellipsis_vertical_32);
++  TouchHeaderBackButton::drawCentered(renderer, header, weather.placeName().c_str());
++  TouchHeaderBackButton::drawTrailingIcon(renderer, header, icon_refresh_cw_32);
+ 
+   const Rect content = InfoPage::contentRect(renderer);
+   if (!weather.hasReading() || weather.forecast().firstHour == 0) {
+     InfoPage::drawMessage(renderer, statusText());
++    if (!notice.empty()) InfoPage::drawNotice(renderer, notice.c_str());
+     renderer.displayBuffer();
+     return;
+   }
+@@ -297,5 +327,6 @@ void WeatherActivity::render(RenderLock&&) {
+     drawDays(Rect{content.x, y - 6, content.width, bottom - y + 6});
+   }
+   InfoPage::drawFooter(renderer, content, tr(STR_WEATHER_SOURCE), statusText());
++  if (!notice.empty()) InfoPage::drawNotice(renderer, notice.c_str());
+   renderer.displayBuffer();
+ }
+diff --git a/src/activities/util/WeatherActivity.h b/src/activities/util/WeatherActivity.h
+index b070067ba..828481ee0 100644
+--- a/src/activities/util/WeatherActivity.h
++++ b/src/activities/util/WeatherActivity.h
+@@ -23,8 +23,13 @@ class WeatherActivity final : public Activity {
+   void drawHours(const Rect& rect) const;
+   void drawDays(const Rect& rect) const;
+   const char* statusText() const;
++  void refresh();
++  void showNotice(const char* text, uint32_t milliseconds);
+ 
+   HomeWeather& weather;
+   OptionPopup menu;
+   bool checkPending = true;
++  bool announce = false;  // The user asked for the running refresh
++  std::string notice;
++  uint32_t noticeUntil = 0;  // 0 keeps it until the refresh ends
+ };
+diff --git a/src/activities/util/WikipediaActivity.cpp b/src/activities/util/WikipediaActivity.cpp
+index 0e31a1960..9b16a1448 100644
+--- a/src/activities/util/WikipediaActivity.cpp
++++ b/src/activities/util/WikipediaActivity.cpp
+@@ -16,6 +16,7 @@
+ #include "activities/network/WifiSelectionActivity.h"
+ #include "components/TouchHeaderBackButton.h"
+ #include "components/UITheme.h"
++#include "components/icons/libraryIcons.h"
+ #include "components/icons/listIcons.h"
+ #include "fontIds.h"
+ #include "network/HttpDownloader.h"
+@@ -282,6 +283,7 @@ void WikipediaActivity::disconnect() {
+ 
+ void WikipediaActivity::showMessage(const StrId message) {
+   disconnect();
++  if (state == State::Searching || state == State::Loading) failed = state;
+   messageId = message;
+   state = State::Message;
+   requestUpdate();
+@@ -391,7 +393,11 @@ void WikipediaActivity::loop() {
+   }
+   const Rect search = TouchHeaderBackButton::trailingTouchRect(headerRect());
+   if (mappedInput.wasTapInRect(search.x, search.y, search.width, search.height)) {
+-    askForTerm();
++    if (canRetry()) {
++      connectFor(failed);
++    } else {
++      askForTerm();
++    }
+     return;
+   }
+ 
+@@ -455,8 +461,8 @@ void WikipediaActivity::render(RenderLock&&) {
+   if (state == State::Input) return;
+   renderer.clearScreen();
+   const Rect header = headerRect();
+-  TouchHeaderBackButton::draw(renderer, header, "Wikipedia", false, TouchHeaderBackButton::TRAILING_ACTION_RESERVE);
+-  TouchHeaderBackButton::drawTrailingIcon(renderer, header, icon_search_32);
++  TouchHeaderBackButton::drawCentered(renderer, header, "Wikipedia");
++  TouchHeaderBackButton::drawTrailingIcon(renderer, header, canRetry() ? icon_refresh_cw_32 : icon_search_32);
+ 
+   const int width = renderer.getScreenWidth() - 2 * SIDE_MARGIN;
+   switch (state) {
+diff --git a/src/activities/util/WikipediaActivity.h b/src/activities/util/WikipediaActivity.h
+index 8a7b9682b..3db614830 100644
+--- a/src/activities/util/WikipediaActivity.h
++++ b/src/activities/util/WikipediaActivity.h
+@@ -46,6 +46,8 @@ class WikipediaActivity final : public Activity {
+   void turnPage(bool forward);
+ 
+   Rect headerRect() const;
++  // A request that got no answer can be repeated.
++  bool canRetry() const { return state == State::Message && messageId == StrId::STR_WIKI_FAILED; }
+   Rect hitRect(int index) const;
+   int contentTop() const;
+ 
+@@ -56,6 +58,7 @@ class WikipediaActivity final : public Activity {
+   std::vector<Hit> hits;
+   int selected = 0;
+   StrId messageId = StrId::STR_WIKI_FAILED;
++  State failed = State::Searching;  // The request that showed the message
+ 
+   TextPager pager;
+   ButtonNavigator buttonNavigator;
+diff --git a/src/components/StatsHomeUi.cpp b/src/components/StatsHomeUi.cpp
+index d169d878a..680b429ea 100644
+--- a/src/components/StatsHomeUi.cpp
++++ b/src/components/StatsHomeUi.cpp
+@@ -3,7 +3,6 @@
+ #include <BoardConfig.h>
+ #include <GfxRenderer.h>
+ #include <HalClock.h>
+-#include <HalPowerManager.h>
+ #include <HalScreenCalibration.h>
+ #include <I18n.h>
+ #include <Logging.h>
+@@ -13,13 +12,12 @@
+ 
+ #include "CrossPointSettings.h"
+ #include "MappedInputManager.h"
+-#include "HeaderDate.h"
+ #include "UiAppHelpers.h"
+ #include "UITheme.h"
+ #include "activities/reader/DailyReadingStats.h"
+ #include "activities/reader/ReadingStatsUtils.h"
+ #include "InfoPage.h"
+-#include "WeatherLook.h"
++#include "TopBar.h"
+ #include "fontIds.h"
+ 
+ namespace fui = freeink::ui;
+@@ -40,21 +38,6 @@ constexpr uint32_t CHART_MIN_SCALE_SECONDS = 30U * 60U;  // A short session must
+ constexpr StrId WEEKDAYS[] = {StrId::STR_STATS_MON, StrId::STR_STATS_TUE, StrId::STR_STATS_WED, StrId::STR_STATS_THU,
+                               StrId::STR_STATS_FRI, StrId::STR_STATS_SAT, StrId::STR_STATS_SUN};
+ 
+-const char* problemText(const HomeWeather::Problem problem) {
+-  switch (problem) {
+-    case HomeWeather::Problem::NoNetwork:
+-    case HomeWeather::Problem::NoConnection:
+-      return tr(STR_WEATHER_NO_CONNECTION);
+-    case HomeWeather::Problem::NoData:
+-      return tr(STR_WEATHER_NO_DATA);
+-    case HomeWeather::Problem::PlaceUnknown:
+-      return tr(STR_WEATHER_PLACE_UNKNOWN);
+-    case HomeWeather::Problem::None:
+-      break;
+-  }
+-  return "–";
+-}
+-
+ void formatTotal(const uint32_t seconds, char* text, const size_t size) {
+   if (seconds == 0) {
+     snprintf(text, size, "0m");
+@@ -146,8 +129,11 @@ void StatsHomeUi::draw(UiScreen& screen) {
+   const int statusTop = UITheme::getTopStatusBarY(renderer);
+   int y = statusTop + renderer.getLineHeight(SMALL_FONT_ID) + 8;
+   const int contentBottom = tabRect.y - 4;
+-  drawStatusRow(screen, std::max(left, corners[0]), std::min(left + width, screenW - corners[1]), statusTop,
+-                statusTop + renderer.getLineHeight(SMALL_FONT_ID));
++  const Rect weather =
++      TopBar::draw(renderer, std::max(left, corners[0]), std::min(left + width, screenW - corners[1]), statusTop);
++  screen.frame().hit(fui::Rect{static_cast<int16_t>(weather.x - 10), 0, static_cast<int16_t>(screenW - weather.x + 10),
++                               static_cast<int16_t>(weather.y + weather.height + 10)},
++                     SELECT, static_cast<int16_t>(WEATHER_ACTION), fui::InputTouch);
+   rule(y);
+   y += SECTION_GAP;
+ 
+@@ -220,90 +206,6 @@ void StatsHomeUi::draw(UiScreen& screen) {
+   if (drawCoverRow) drawCovers(screen, section(y, coverH + coverLabelH), coverW, coverH);
+ }
+ 
+-void StatsHomeUi::describeWeather(const freeink::Icon*& icon, char* text, const size_t size) const {
+-  icon = &icon_weather_cloud_24;
+-  if (!weather.hasPlace()) {
+-    snprintf(text, size, "%s", tr(STR_WEATHER_SET_PLACE));
+-    return;
+-  }
+-  if (!weather.hasReading()) {
+-    snprintf(text, size, "%s", weather.busy() ? "…" : problemText(weather.problem()));
+-    return;
+-  }
+-  const auto& now = weather.conditions();
+-  const auto look = weatherLook(now.code, now.isDay);
+-  icon = &look.small;
+-  if (weather.busy()) {
+-    snprintf(text, size, "%d° …", now.temperature);
+-  } else if (weather.isOld()) {
+-    // An old reading must not pass for the current weather.
+-    const int64_t local = now.observedAt + (static_cast<int64_t>(SETTINGS.clockUtcOffsetQ) - 48) * 15 * 60;
+-    snprintf(text, size, "%d° (%02d:%02d)", now.temperature, static_cast<int>(local / 3600 % 24),
+-             static_cast<int>(local / 60 % 60));
+-  } else {
+-    snprintf(text, size, "%d° %s", now.temperature, I18N.get(look.label));
+-  }
+-}
+-
+-// Battery, date, time and weather share one line: the outer items end with the
+-// rules below, and the gaps between all of them are equal.
+-void StatsHomeUi::drawStatusRow(UiScreen& screen, const int left, const int right, const int top, const int bottom) {
+-  constexpr int WEATHER_ICON = 24;
+-  constexpr int ICON_GAP = 4;
+-  enum Item { Battery, Date, Time, Weather, ITEMS };  // Left to right
+-  const auto& metrics = UITheme::getInstance().getMetrics();
+-
+-  char texts[ITEMS][64] = {};
+-  if (!halClock.formatTime(texts[Time], sizeof(texts[Time]), SETTINGS.clockUtcOffsetQ, SETTINGS.clockFormat == 1) ||
+-      !formatHeaderDateText(texts[Date], sizeof(texts[Date]))) {
+-    // An unset clock would only show a wrong time.
+-    texts[Time][0] = texts[Date][0] = '\0';
+-  }
+-  const uint16_t battery = powerManager.getBatteryPercentage();
+-  snprintf(texts[Battery], sizeof(texts[Battery]), "%u%%", static_cast<unsigned>(battery));
+-  const freeink::Icon* weatherIcon = nullptr;
+-  describeWeather(weatherIcon, texts[Weather], sizeof(texts[Weather]));
+-
+-  int widths[ITEMS] = {};
+-  int total = 0;
+-  int count = 0;
+-  for (int i = 0; i < ITEMS; ++i) {
+-    if (texts[i][0] == '\0') continue;
+-    widths[i] = renderer.getTextWidth(SMALL_FONT_ID, texts[i]);
+-    if (i == Battery) widths[i] += ICON_GAP + metrics.batteryWidth;
+-    if (i == Weather) widths[i] += ICON_GAP + WEATHER_ICON;
+-    total += widths[i];
+-    ++count;
+-  }
+-  const int space = std::max(0, right - left - total);
+-  const int centerY = (top + bottom) / 2;
+-  const int textY = centerY - renderer.getLineHeight(SMALL_FONT_ID) / 2;
+-
+-  int used = 0;
+-  int position = 0;
+-  for (int i = 0; i < ITEMS; ++i) {
+-    if (widths[i] == 0) continue;
+-    const int x = left + used + space * position / std::max(1, count - 1);
+-    used += widths[i];
+-    ++position;
+-    if (i == Weather) {
+-      drawLucideIcon(renderer, *weatherIcon, x, std::max(0, centerY - WEATHER_ICON / 2));
+-      renderer.drawText(SMALL_FONT_ID, x + WEATHER_ICON + ICON_GAP, textY, texts[i]);
+-      screen.frame().hit(fui::Rect{static_cast<int16_t>(x - 10), 0, static_cast<int16_t>(widths[i] + 30),
+-                                   static_cast<int16_t>(bottom + 10)},
+-                         SELECT, static_cast<int16_t>(WEATHER_ACTION), fui::InputTouch);
+-      continue;
+-    }
+-    renderer.drawText(SMALL_FONT_ID, x, textY, texts[i]);
+-    if (i == Battery) {
+-      GUI.drawBatteryRight(renderer,
+-                           Rect{x + widths[i] - metrics.batteryWidth, textY, metrics.batteryWidth,
+-                                metrics.batteryHeight},
+-                           battery, false);
+-    }
+-  }
+-}
+-
+ void StatsHomeUi::drawProgressBar(const int x, const int y, const int width, const int height, const float percent) {
+   renderer.fillRectDither(x, y, width, height, Color::LightGray);
+   const int filled = width * percentOf(percent) / 100;
+diff --git a/src/components/StatsHomeUi.h b/src/components/StatsHomeUi.h
+index c172f1a42..959790b9e 100644
+--- a/src/components/StatsHomeUi.h
++++ b/src/components/StatsHomeUi.h
+@@ -7,7 +7,6 @@
+ #include "CoverGridHomeUi.h"
+ #include "activities/reader/BookReadingStats.h"
+ #include "activities/reader/GlobalReadingStats.h"
+-#include "network/HomeWeather.h"
+ 
+ // Book details gathered by HomeActivity before the first paint.
+ struct ReadingHomeData {
+@@ -35,7 +34,7 @@ class StatsHomeUi final : public CoverGridHomeUi {
+   // The next match opens the Eintracht pages.
+   static constexpr int MATCH_ACTION = 1002;
+ 
+-  StatsHomeUi(GfxRenderer& renderer, const HomeWeather& weather) : CoverGridHomeUi(renderer), weather(weather) {}
++  explicit StatsHomeUi(GfxRenderer& renderer) : CoverGridHomeUi(renderer) {}
+   int maxBooks() const override { return ReadingHomeData::BOOKS; }
+   // Call after begin(): replaces the icon row and reads the daily counters.
+   void setData(const ReadingHomeData& value, const GlobalReadingStats& globalStats);
+@@ -46,8 +45,6 @@ class StatsHomeUi final : public CoverGridHomeUi {
+ 
+   void draw(UiScreen& screen) override;
+   void loadWeek(const GlobalReadingStats& globalStats);
+-  void describeWeather(const freeink::Icon*& icon, char* text, size_t size) const;
+-  void drawStatusRow(UiScreen& screen, int left, int right, int top, int bottom);
+   void drawFeatured(UiScreen& screen, freeink::ui::Rect rect, int coverHeight);
+   void drawFigures(freeink::ui::Rect rect);
+   void drawWeekChart(freeink::ui::Rect rect);
+@@ -55,7 +52,6 @@ class StatsHomeUi final : public CoverGridHomeUi {
+   void drawProgressBar(int x, int y, int width, int height, float percent);
+   bool timeLeft(uint32_t& seconds) const;
+ 
+-  const HomeWeather& weather;
+   ReadingHomeData data;
+   std::array<uint32_t, WEEK_DAYS> weekSeconds{};  // Monday first
+   int todayIndex = -1;                            // Weekday, or -1 without a valid clock
+diff --git a/src/components/TopBar.cpp b/src/components/TopBar.cpp
+new file mode 100644
+index 000000000..7739ee839
+--- /dev/null
++++ b/src/components/TopBar.cpp
+@@ -0,0 +1,94 @@
++#include "TopBar.h"
++
++#include <GfxRenderer.h>
++#include <HalClock.h>
++#include <HalPowerManager.h>
++#include <I18n.h>
++
++#include <algorithm>
++#include <cstdio>
++
++#include "CrossPointSettings.h"
++#include "HeaderDate.h"
++#include "InfoPage.h"
++#include "UITheme.h"
++#include "WeatherLook.h"
++#include "components/UiAppHelpers.h"
++#include "fontIds.h"
++#include "network/HomeWeather.h"
++
++namespace {
++constexpr int WEATHER_ICON = 24;
++constexpr int ICON_GAP = 4;
++constexpr int MIN_GAP = 10;
++
++// The symbol says what the weather is like; the forecast page has the words.
++void describeWeather(const HomeWeather& weather, const freeink::Icon*& icon, char* text, const size_t size) {
++  icon = &icon_weather_cloud_24;
++  if (!weather.hasPlace()) {
++    snprintf(text, size, "%s", tr(STR_WEATHER_SET_PLACE));
++    return;
++  }
++  if (!weather.hasReading()) {
++    snprintf(text, size, "%s", weather.busy() ? "…" : "–");
++    return;
++  }
++  const auto& now = weather.conditions();
++  const auto look = weatherLook(now.code, now.isDay);
++  icon = &look.small;
++  if (weather.busy()) {
++    snprintf(text, size, "%d° …", now.temperature);
++  } else if (weather.isOld()) {
++    // An old reading must not pass for the current weather.
++    const int64_t local = now.observedAt + (static_cast<int64_t>(SETTINGS.clockUtcOffsetQ) - 48) * 15 * 60;
++    snprintf(text, size, "%d° (%02d:%02d)", now.temperature, static_cast<int>(local / 3600 % 24),
++             static_cast<int>(local / 60 % 60));
++  } else {
++    snprintf(text, size, "%d°", now.temperature);
++  }
++}
++}  // namespace
++
++namespace TopBar {
++bool isUsed() {
++  const auto& slots = SETTINGS.displayStatusBar.slots;
++  return SETTINGS.uiTheme == CrossPointSettings::READING_HOME && SETTINGS.displayStatusBarTextSize == 0 &&
++         slots[0] == ReaderStatusBarItem::Battery && slots[1] == ReaderStatusBarItem::Date &&
++         slots[2] == ReaderStatusBarItem::Clock;
++}
++
++Rect draw(const GfxRenderer& renderer, const int left, const int right, const int top) {
++  const auto& metrics = UITheme::getInstance().getMetrics();
++  const int lineH = renderer.getLineHeight(SMALL_FONT_ID);
++
++  const uint16_t battery = powerManager.getBatteryPercentage();
++  char text[96];
++  snprintf(text, sizeof(text), "%u%%", static_cast<unsigned>(battery));
++  const int batteryX = left + renderer.getTextWidth(SMALL_FONT_ID, text) + ICON_GAP;
++  renderer.drawText(SMALL_FONT_ID, left, top, text);
++  GUI.drawBatteryRight(renderer, Rect{batteryX, top, metrics.batteryWidth, metrics.batteryHeight}, battery, false);
++
++  const freeink::Icon* icon = nullptr;
++  char weather[64];
++  describeWeather(HomeWeather::shared(), icon, weather, sizeof(weather));
++  const int weatherW = WEATHER_ICON + ICON_GAP + renderer.getTextWidth(SMALL_FONT_ID, weather);
++  const int weatherX = right - weatherW;
++  drawLucideIcon(renderer, *icon, weatherX, std::max(0, top + (lineH - WEATHER_ICON) / 2));
++  renderer.drawText(SMALL_FONT_ID, weatherX + WEATHER_ICON + ICON_GAP, top, weather);
++
++  // An unset clock would only show a wrong time.
++  char date[32];
++  char time[24];
++  if (halClock.formatTime(time, sizeof(time), SETTINGS.clockUtcOffsetQ, SETTINGS.clockFormat == 1) &&
++      formatHeaderDateText(date, sizeof(date))) {
++    snprintf(text, sizeof(text), "%s · %s", date, time);
++    const int width = renderer.getTextWidth(SMALL_FONT_ID, text);
++    const int first = batteryX + metrics.batteryWidth + MIN_GAP;
++    const int last = weatherX - MIN_GAP - width;
++    // In the middle of the page; only a long weather text moves it.
++    const int x = std::max(first, std::min((left + right - width) / 2, last));
++    renderer.drawText(SMALL_FONT_ID, x, top, text);
++  }
++  return Rect{weatherX, top, weatherW, lineH};
++}
++}  // namespace TopBar
+diff --git a/src/components/TopBar.h b/src/components/TopBar.h
+new file mode 100644
+index 000000000..8f4428b10
+--- /dev/null
++++ b/src/components/TopBar.h
+@@ -0,0 +1,14 @@
++#pragma once
++
++#include "themes/BaseTheme.h"
++
++class GfxRenderer;
++
++// The line above every page except an open book: battery on the left, date and
++// time together in the middle, the weather on the right.
++namespace TopBar {
++// Returns the area of the weather, which Home makes tappable.
++Rect draw(const GfxRenderer& renderer, int left, int right, int top);
++// False once the user has arranged the status line in the settings.
++bool isUsed();
++}  // namespace TopBar
+diff --git a/src/components/TouchHeaderBackButton.cpp b/src/components/TouchHeaderBackButton.cpp
+index f67537e4b..122f599ad 100644
+--- a/src/components/TouchHeaderBackButton.cpp
++++ b/src/components/TouchHeaderBackButton.cpp
+@@ -8,6 +8,7 @@
+ #include "UIThemeTokens.h"
+ #include "components/CompactHeader.h"
+ #include "components/HeaderDate.h"
++#include "components/TopBar.h"
+ #include "components/UITheme.h"
+ #include "components/UiAppHelpers.h"
+ #include "components/icons/touchHeaderIcons.h"
+@@ -114,9 +115,10 @@ void draw(GfxRenderer& renderer, const Rect& header, const char* title, const bo
+   draw(renderer, target, header, title, readerContext, rightReserve, subtitle, verticalOffset, showStatus);
+ }
+ 
+-void draw(const GfxRenderer& renderer, fui::GfxRendererTarget& target, const Rect& header, const char* title,
++namespace {
++void drawAligned(const GfxRenderer& renderer, fui::GfxRendererTarget& target, const Rect& header, const char* title,
+           const bool readerContext, const int rightReserve, const char* subtitle, const int verticalOffset,
+-          const bool showStatus) {
++          const bool showStatus, const fui::TextAlign align) {
+   Layout back = layout(header);
+   const int offset = effectiveVerticalOffset(back, header, verticalOffset);
+   back.iconRect.y += offset;
+@@ -125,7 +127,7 @@ void draw(const GfxRenderer& renderer, fui::GfxRendererTarget& target, const Rec
+   GUI.drawHeader(renderer, header, "", subtitle, readerContext, showStatus);
+ 
+   fui::TextStyle titleStyle = titleTextStyle(target);
+-  titleStyle.align = fui::TextAlign::Left;
++  titleStyle.align = align;
+   titleStyle.maxLines = 1;
+   const int reservedRight = rightReserve > 0 ? rightReserve : defaultRightReserve;
+   const int titleWidth = std::max(0, header.x + header.width - reservedRight - back.titleX);
+@@ -138,9 +140,24 @@ void draw(const GfxRenderer& renderer, fui::GfxRendererTarget& target, const Rec
+   target.bitmap(fui::Rect{static_cast<int16_t>(iconX), static_cast<int16_t>(iconY), ICON_SIZE, ICON_SIZE},
+                 fui::bitmapFromIcon(icon_back_32), fui::BitmapMode::Center);
+ }
++}  // namespace
++
++void draw(const GfxRenderer& renderer, fui::GfxRendererTarget& target, const Rect& header, const char* title,
++          const bool readerContext, const int rightReserve, const char* subtitle, const int verticalOffset,
++          const bool showStatus) {
++  drawAligned(renderer, target, header, title, readerContext, rightReserve, subtitle, verticalOffset, showStatus,
++              fui::TextAlign::Left);
++}
++
++void drawCentered(GfxRenderer& renderer, const Rect& header, const char* title) {
++  auto target = makeUiTarget(renderer);
++  drawAligned(renderer, target, header, title, false, layout(header).titleX - header.x, nullptr, TITLE_VERTICAL_OFFSET,
++              true, fui::TextAlign::Center);
++}
+ 
+-void drawCompact(GfxRenderer& renderer, const char* title, const bool readerContext, const bool showDate,
++void drawCompact(GfxRenderer& renderer, const char* title, const bool readerContext, const bool dateWanted,
+                  const int verticalOffset, const int minRightReserve) {
++  const bool showDate = dateWanted && !TopBar::isUsed();  // Already in the line above
+   const auto& metrics = UITheme::getInstance().getMetrics();
+   const Rect header = compactHeaderRect(renderer);
+   const int rightReserve = std::max(minRightReserve, metrics.batteryWidth + 2 * metrics.headerSidePadding +
+diff --git a/src/components/TouchHeaderBackButton.h b/src/components/TouchHeaderBackButton.h
+index 2c4c58f8e..4b8067336 100644
+--- a/src/components/TouchHeaderBackButton.h
++++ b/src/components/TouchHeaderBackButton.h
+@@ -36,6 +36,8 @@ void draw(GfxRenderer& renderer, const Rect& header, const char* title, bool rea
+ void draw(const GfxRenderer& renderer, freeink::ui::GfxRendererTarget& target, const Rect& header, const char* title,
+           bool readerContext, int rightReserve = 0, const char* subtitle = nullptr,
+           int verticalOffset = TITLE_VERTICAL_OFFSET, bool showStatus = true);
++// The title stands in the middle, equally clear of Back and of a trailing action.
++void drawCentered(GfxRenderer& renderer, const Rect& header, const char* title);
+ // minRightReserve keeps the title clear of a trailing action (see TRAILING_ACTION_RESERVE).
+ void drawCompact(GfxRenderer& renderer, const char* title, bool readerContext = false, bool showDate = false,
+                  int verticalOffset = TITLE_VERTICAL_OFFSET, int minRightReserve = 0);
+diff --git a/src/components/themes/BaseTheme.cpp b/src/components/themes/BaseTheme.cpp
+index 44f90fcea..2087645a7 100644
+--- a/src/components/themes/BaseTheme.cpp
++++ b/src/components/themes/BaseTheme.cpp
+@@ -21,6 +21,7 @@
+ #include "I18n.h"
+ #include "RecentBooksStore.h"
+ #include "activities/reader/BookReadingStats.h"
++#include "components/TopBar.h"
+ #include "components/HeaderDate.h"
+ #include "components/TouchActionButtons.h"
+ #include "components/TouchRegistry.h"
+@@ -1126,6 +1127,15 @@ void BaseTheme::drawDisplayStatusBar(const GfxRenderer& renderer, const int topY
+ #ifdef SIMULATOR
+   g_lastDisplayStatusBarOriginY = content.previewOriginY;
+ #endif
++  if (TopBar::isUsed()) {
++    const int side = UITheme::getInstance().getMetrics().headerSidePadding;
++    const auto corners = renderer.getViewableInsets().corners(static_cast<unsigned>(renderer.getOrientation()));
++    const Rect bounds = horizontalBounds ? *horizontalBounds : Rect{0, 0, renderer.getScreenWidth(), 0};
++    TopBar::draw(renderer, std::max<int>(bounds.x + side, corners[0]),
++                 std::min<int>(bounds.x + bounds.width - side, renderer.getScreenWidth() - corners[1]),
++                 content.previewOriginY);
++    return;
++  }
+   const auto config = SETTINGS.displayStatusBar.asReaderConfig();
+   drawReaderStatusBar(renderer, ReaderStatusBarPosition::Top, content, &config);
+ }
+diff --git a/src/main.cpp b/src/main.cpp
+index b4579dd76..d48434ba0 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -96,6 +96,7 @@ inline esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause() { return ESP_SLEEP_
+ #include "AppVersion.h"
+ #include "CrossPointSettings.h"
+ #include "InkQuestProfile.h"
++#include "network/HomeWeather.h"
+ #include "CrossPointState.h"
+ #include "DeviceCapabilities.h"
+ #include "FilenameFontSystem.h"
+@@ -901,7 +902,7 @@ bool executeX4ProHomeButtonAction(const uint8_t action,
+                                   const QuickLockTrigger quickLockTrigger = QuickLockTrigger::None) {
+   switch (action) {
+     case CrossPointSettings::HOME_BUTTON_BACK_HOME:
+-      return activityManager.handleHomeButtonBackOrHome();
++      return activityManager.goHomeFromHomeKey();
+     case CrossPointSettings::HOME_BUTTON_TOGGLE_FRONTLIGHT: {
+       const bool lightOn = !Frontlight.isOn();
+       Frontlight.setOn(lightOn);
+@@ -1000,6 +1001,12 @@ bool handleX4ProHomeKeyShortcuts() {
+     const bool hadPendingTap = x4ProHomeKeyTapPending;
+     x4ProHomeKeyTapPending = false;
+     mappedInputManager.clearDeferredHomeGesture();
++    // Home leaves an open menu of a book or of the library as well.
++    if (wasX4ProHomeKeyTapped() && SETTINGS.homeButtonTapAction == CrossPointSettings::HOME_BUTTON_BACK_HOME &&
++        !mappedInputManager.isHomeButtonLockedInReader()) {
++      activityManager.goHomeFromHomeKey();
++      return true;
++    }
+     return hadPendingTap || wasX4ProHomeKeyTapped() || wasX4ProHomeKeyLongPressed();
+   }
+ 
+@@ -1813,6 +1820,7 @@ void setup() {
+   Frontlight.initializeHardware();
+   SETTINGS.loadFromFile();
+   applyInkQuestProfileOnce();
++  HomeWeather::shared().load();
+ #if FREEINK_DEVICE_EEGO_A4
+   // Up + Down resets EEGO, so every boot must restore touch as the recovery path.
+   SETTINGS.disableReaderTouchscreen = 0;
+diff --git a/src/network/HomeWeather.cpp b/src/network/HomeWeather.cpp
+index 56dac0830..948f58516 100644
+--- a/src/network/HomeWeather.cpp
++++ b/src/network/HomeWeather.cpp
+@@ -49,6 +49,11 @@ int rounded(const JsonVariantConst value, const float scale = 1.0f) {
+ }
+ }  // namespace
+ 
++HomeWeather& HomeWeather::shared() {
++  static HomeWeather weather;
++  return weather;
++}
++
+ void HomeWeather::load() {
+   if (!Storage.exists(PATH)) return;
+   std::string raw;
+diff --git a/src/network/HomeWeather.h b/src/network/HomeWeather.h
+index 7df6c0882..02e44a59e 100644
+--- a/src/network/HomeWeather.h
++++ b/src/network/HomeWeather.h
+@@ -53,6 +53,9 @@ class HomeWeather {
+     std::array<Day, DAYS> days;
+   };
+ 
++  // The one reading that Home keeps up to date and every page shows.
++  static HomeWeather& shared();
++
+   void load();
+   // Forgets the previous coordinates and reading. An empty name switches the weather off.
+   void setPlace(const std::string& name);
+-- 
+2.43.0
+

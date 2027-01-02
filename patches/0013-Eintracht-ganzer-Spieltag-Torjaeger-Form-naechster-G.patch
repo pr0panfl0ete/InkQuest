@@ -1,0 +1,1313 @@
+From 6de53d9024cf5a8ff23d841c5f6e149ff4ae78c6 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 16:54:52 +0100
+Subject: [PATCH] Eintracht: ganzer Spieltag, Torjaeger, Form, naechster Gegner
+ und Spielzeile auf dem Startbildschirm
+
+---
+ lib/I18n/translations/english.yaml       |   9 +-
+ lib/I18n/translations/german.yaml        |  11 +-
+ src/activities/home/HomeActivity.cpp     |  47 ++-
+ src/activities/home/HomeActivity.h       |   1 +
+ src/activities/util/FootballActivity.cpp | 375 +++++++++++++++++++----
+ src/activities/util/FootballActivity.h   |  16 +-
+ src/components/InfoPage.cpp              |  29 ++
+ src/components/InfoPage.h                |   4 +
+ src/components/StatsHomeUi.cpp           |  20 +-
+ src/components/StatsHomeUi.h             |   5 +
+ src/network/TeamSchedule.cpp             | 212 ++++++++++++-
+ src/network/TeamSchedule.h               |  38 ++-
+ 12 files changed, 692 insertions(+), 75 deletions(-)
+
+diff --git a/lib/I18n/translations/english.yaml b/lib/I18n/translations/english.yaml
+index ac9147a72..ea55cc67d 100644
+--- a/lib/I18n/translations/english.yaml
++++ b/lib/I18n/translations/english.yaml
+@@ -550,6 +550,14 @@ STR_TEAM_GOALS: "Goals"
+ STR_TEAM_RECORD: "W-D-L"
+ STR_TEAM_SEASON_OVER: "Season Over"
+ STR_TEAM_SOURCE: "Data: OpenLigaDB"
++STR_TEAM_ROUND: "Matchday"
++STR_TEAM_SCORERS: "Scorers"
++STR_TEAM_FORM: "Form"
++STR_TEAM_LIVE: "live"
++STR_TEAM_TOTAL: "Total"
++STR_TEAM_LEAGUE: "League"
++STR_TEAM_CUP_COLUMN: "Cup"
++STR_TEAM_EUROPE_COLUMN: "Europe"
+ STR_TEAM_SPECTATORS: "Spectators"
+ STR_TEAM_REFEREE: "Referee"
+ STR_TEAM_EXPECTED: "Expected Goals (xG)"
+@@ -565,7 +573,6 @@ STR_TEAM_EUROPE: "European Cup"
+ STR_TEAM_CUP_SHORT: "C"
+ STR_TEAM_EUROPE_SHORT: "E"
+ STR_TEAM_PLAYED: "Pl"
+-STR_TEAM_DIFFERENCE: "GD"
+ STR_TEAM_POINTS_SHORT: "Pts"
+ STR_TEAM_HALF_TIME: "Half-time %d:%d"
+ STR_TEAM_EXTRA_TIME: "a.e.t."
+diff --git a/lib/I18n/translations/german.yaml b/lib/I18n/translations/german.yaml
+index 2d2ad8bb0..ee5a47b0d 100644
+--- a/lib/I18n/translations/german.yaml
++++ b/lib/I18n/translations/german.yaml
+@@ -448,6 +448,14 @@ STR_TEAM_GOALS: "Tore"
+ STR_TEAM_RECORD: "S-U-N"
+ STR_TEAM_SEASON_OVER: "Saison beendet"
+ STR_TEAM_SOURCE: "Daten: OpenLigaDB"
++STR_TEAM_ROUND: "Spieltag"
++STR_TEAM_SCORERS: "Torjäger"
++STR_TEAM_FORM: "Form"
++STR_TEAM_LIVE: "läuft"
++STR_TEAM_TOTAL: "Ges."
++STR_TEAM_LEAGUE: "Liga"
++STR_TEAM_CUP_COLUMN: "Pokal"
++STR_TEAM_EUROPE_COLUMN: "Europa"
+ STR_TEAM_SPECTATORS: "Zuschauer"
+ STR_TEAM_REFEREE: "Schiedsrichter"
+ STR_TEAM_EXPECTED: "Erwartete Tore (xG)"
+@@ -462,8 +470,7 @@ STR_TEAM_CUP: "DFB-Pokal"
+ STR_TEAM_EUROPE: "Europapokal"
+ STR_TEAM_CUP_SHORT: "P"
+ STR_TEAM_EUROPE_SHORT: "E"
+-STR_TEAM_PLAYED: "Sp."
+-STR_TEAM_DIFFERENCE: "Diff."
++STR_TEAM_PLAYED: "Sp"
+ STR_TEAM_POINTS_SHORT: "Pkt."
+ STR_TEAM_HALF_TIME: "Halbzeit %d:%d"
+ STR_TEAM_EXTRA_TIME: "n. V."
+diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
+index b00994460..da205f621 100644
+--- a/src/activities/home/HomeActivity.cpp
++++ b/src/activities/home/HomeActivity.cpp
+@@ -43,11 +43,13 @@
+ #include "activities/util/FootballActivity.h"
+ #include "activities/util/WeatherActivity.h"
+ #include "activities/util/WikipediaActivity.h"
++#include "components/InfoPage.h"
+ #include "components/UITheme.h"
+ #include "components/themes/dashboard/DashboardTheme.h"
+ #include "components/themes/lyra/LyraCarouselTheme.h"
+ #include "components/themes/minimal/MinimalTheme.h"
+ #include "fontIds.h"
++#include "network/TeamSchedule.h"
+ 
+ namespace {
+ constexpr uint32_t CAROUSEL_CACHE_MAGIC = 0x43434152;  // "CCAR"
+@@ -487,6 +489,31 @@ bool hasValidCarouselDiskCache(const std::vector<RecentBook>& recentBooks, const
+   return readOk && isCarouselCacheHeaderValid(header, cacheKeyHash, bookCount, renderer);
+ }
+ 
++// Next match of Eintracht Frankfurt from the saved season; no connection needed.
++void describeNextMatch(std::string& teams, std::string& time) {
++  TeamSchedule schedule;
++  schedule.load(false);
++  const size_t next = schedule.nextIndex();
++  const int64_t now = TeamSchedule::localNow();
++  if (now == 0 || next >= schedule.matches().size()) return;
++  const auto& match = schedule.matches()[next];
++  const char* code = TeamSchedule::codeOf(match.opponentId);
++  const std::string own = TeamSchedule::codeOf(TeamSchedule::TEAM_ID);
++  const std::string other = code ? code : match.opponent;
++  teams = match.home ? own + " – " + other : other + " – " + own;
++  if (match.start <= now) {
++    time = tr(STR_TEAM_RUNNING);
++    return;
++  }
++  char clock[12];
++  char date[16];
++  InfoPage::formatTime(match.start, clock, sizeof(clock));
++  InfoPage::formatDate(match.start, false, date, sizeof(date));
++  time = (match.start / 86400 == now / 86400 ? std::string(tr(STR_STATS_TODAY_LBL))
++                                             : std::string(I18N.get(InfoPage::weekdayLabel(match.start))) + " " + date) +
++         " · " + clock;
++}
++
+ int getVisibleRecentBookCount(const std::vector<RecentBook>& recentBooks) {
+   const auto& metrics = UITheme::getInstance().getMetrics();
+   return std::min(static_cast<int>(recentBooks.size()), metrics.homeRecentBooksCount);
+@@ -960,6 +987,7 @@ void HomeActivity::loadReadingHomeStats() {
+   data.showStats = SETTINGS.shouldTrackReadingStats();
+   data.hasStatsPage = hasReadingStats;
+   data.hasSavedItems = hasBookmarks || hasClippings;
++  describeNextMatch(data.matchTeams, data.matchTime);
+   statsHomeUi->setData(data, showAllDevicesStats ? allDevicesGlobalStats : globalStats);
+ }
+ 
+@@ -1544,6 +1572,17 @@ void HomeActivity::showBookActionMenu(const int index) {
+   });
+ }
+ 
++void HomeActivity::openFootball() {
++  weather.stop();
++  startActivityForResult(std::make_unique<FootballActivity>(renderer, mappedInput), [this](const ActivityResult&) {
++    {
++      RenderLock lock;
++      loadReadingHomeStats();  // The fixtures may be new
++    }
++    requestUpdate();
++  });
++}
++
+ void HomeActivity::openWeather() {
+   weather.stop();
+   startActivityForResult(std::make_unique<WeatherActivity>(renderer, mappedInput, weather),
+@@ -1602,6 +1641,10 @@ void HomeActivity::loop() {
+       openWeather();
+       return;
+     }
++    if (statsHomeUi && touched == StatsHomeUi::MATCH_ACTION) {
++      openFootball();
++      return;
++    }
+     if (statsHomeUi && touched == StatsHomeUi::STATS_ACTION) {
+       selectorIndex = 0;  // The statistics describe the featured book
+       updateHighlightedBookContext();
+@@ -2230,9 +2273,7 @@ void HomeActivity::activateCoverGridSelection() {
+                              [this](const ActivityResult&) { requestUpdate(); });
+       break;
+     case HomeTab::Football:
+-      weather.stop();
+-      startActivityForResult(std::make_unique<FootballActivity>(renderer, mappedInput),
+-                             [this](const ActivityResult&) { requestUpdate(); });
++      openFootball();
+       break;
+     case HomeTab::Settings:
+       onSettingsOpen();
+diff --git a/src/activities/home/HomeActivity.h b/src/activities/home/HomeActivity.h
+index 79c6067ad..80a8255ba 100644
+--- a/src/activities/home/HomeActivity.h
++++ b/src/activities/home/HomeActivity.h
+@@ -148,6 +148,7 @@ class HomeActivity final : public Activity {
+   void activateCoverGridSelection();
+   void loadReadingHomeStats();
+   void openWeather();
++  void openFootball();
+   bool handleCoverLongPress();
+   void showBookActionMenu(int index);
+   void reloadAfterBookAction(const std::string& bookPath);
+diff --git a/src/activities/util/FootballActivity.cpp b/src/activities/util/FootballActivity.cpp
+index 75d88bbd2..48c6120b4 100644
+--- a/src/activities/util/FootballActivity.cpp
++++ b/src/activities/util/FootballActivity.cpp
+@@ -6,7 +6,9 @@
+ #include <algorithm>
+ #include <cstdio>
+ #include <cstring>
++#include <iterator>
+ #include <string>
++#include <vector>
+ 
+ #include "MappedInputManager.h"
+ #include "components/InfoPage.h"
+@@ -19,12 +21,15 @@
+ namespace {
+ constexpr const char* TEAM_NAME = TeamSchedule::TEAM_NAME;
+ constexpr char NEWS_NAME[] = "SGE4EVER.de";
+-constexpr int TABS = 3;
++constexpr int TABS = 5;
+ constexpr int NEWS_ROW_HEIGHT = 78;
+ // An own picture for the headline, placed on the SD card by the user.
+ constexpr char IMAGE_PATH[] = "/verein.bmp";
+ constexpr int ROW_HEIGHT = 48;
+ constexpr int TABLE_ROW_HEIGHT = 36;
++constexpr int GAME_ROW_HEIGHT = 64;
++constexpr int ROUND_HEAD_HEIGHT = 34;
++constexpr int SCORER_ROW_HEIGHT = 36;
+ constexpr int TABS_HEIGHT = 40;
+ constexpr int GOAL_ROW_HEIGHT = 28;
+ constexpr int COMPARISON_HEIGHT = 40;
+@@ -32,34 +37,8 @@ constexpr uint32_t NOTICE_MS = 1500;
+ constexpr int BAR_HEIGHT = 5;
+ constexpr int PAST_ROWS = 2;  // Results shown above the next match
+ 
+-void civilDate(const int64_t localSeconds, int& year, int& month, int& day) {
+-  const int64_t z = localSeconds / 86400 + 719468;
+-  const int era = static_cast<int>(z / 146097);
+-  const int dayOfEra = static_cast<int>(z - static_cast<int64_t>(era) * 146097);
+-  const int yearOfEra = (dayOfEra - dayOfEra / 1460 + dayOfEra / 36524 - dayOfEra / 146096) / 365;
+-  const int dayOfYear = dayOfEra - (365 * yearOfEra + yearOfEra / 4 - yearOfEra / 100);
+-  const int shifted = (5 * dayOfYear + 2) / 153;
+-  day = dayOfYear - (153 * shifted + 2) / 5 + 1;
+-  month = shifted < 10 ? shifted + 3 : shifted - 9;
+-  year = yearOfEra + era * 400 + (month <= 2 ? 1 : 0);
+-}
+-
+-void formatDate(const int64_t localSeconds, const bool withYear, char* text, const size_t size) {
+-  int year = 0, month = 0, day = 0;
+-  civilDate(localSeconds, year, month, day);
+-  const char* weekday = I18N.get(InfoPage::weekdayLabel(localSeconds));
+-  if (withYear) {
+-    snprintf(text, size, "%s, %02d.%02d.%04d", weekday, day, month, year);
+-  } else {
+-    snprintf(text, size, "%02d.%02d.", day, month);
+-  }
+-}
+-
+-void formatTime(const int64_t localSeconds, char* text, const size_t size) {
+-  snprintf(text, size, "%02d:%02d", static_cast<int>(localSeconds / 3600 % 24),
+-           static_cast<int>(localSeconds / 60 % 60));
+-}
+-
++using InfoPage::formatDate;
++using InfoPage::formatTime;
+ using Match = TeamSchedule::Match;
+ using Competition = TeamSchedule::Competition;
+ 
+@@ -77,6 +56,64 @@ std::string shortScorer(const std::string& name) {
+   return name.substr(0, initial) + "." + name.substr(space);
+ }
+ 
++struct Scorer {
++  std::string key;
++  std::string name;
++  int league = 0;
++  int cup = 0;
++  int europe = 0;
++  int total = 0;
++};
++
++// The database writes "Farès Chaïbi", "F. Chaïbi" and "F. Chaibi" for the same
++// player: compare the initial and the first part of the surname, without accents.
++std::string scorerKey(const std::string& name) {
++  static constexpr struct {
++    const char* from;
++    char to;
++  } PLAIN[] = {{"à", 'a'}, {"á", 'a'}, {"â", 'a'}, {"ã", 'a'}, {"ä", 'a'}, {"ç", 'c'}, {"è", 'e'}, {"é", 'e'},
++               {"ê", 'e'}, {"ë", 'e'}, {"ì", 'i'}, {"í", 'i'}, {"î", 'i'}, {"ï", 'i'}, {"ñ", 'n'}, {"ò", 'o'},
++               {"ó", 'o'}, {"ô", 'o'}, {"ö", 'o'}, {"ø", 'o'}, {"ù", 'u'}, {"ú", 'u'}, {"û", 'u'}, {"ü", 'u'}};
++  const std::string source = shortScorer(name);
++  std::string key;
++  for (size_t i = 0; i < source.size();) {
++    const auto accent = std::find_if(std::begin(PLAIN), std::end(PLAIN),
++                                     [&](const auto& entry) { return source.compare(i, 2, entry.from) == 0; });
++    if (accent != std::end(PLAIN)) {
++      key += accent->to;
++      i += 2;
++      continue;
++    }
++    const char c = source[i++];
++    if (c == '-') break;
++    if (c != ' ' && c != '.') key += c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
++  }
++  return key;
++}
++
++std::vector<Scorer> collectScorers(const std::vector<Match>& matches) {
++  std::vector<Scorer> scorers;
++  for (const auto& match : matches) {
++    for (const auto& goal : match.goals) {
++      if (goal.forHome != match.home || goal.ownGoal || goal.scorer.empty()) continue;
++      const std::string key = scorerKey(goal.scorer);
++      auto found = std::find_if(scorers.begin(), scorers.end(), [&](const Scorer& entry) { return entry.key == key; });
++      if (found == scorers.end()) {
++        scorers.push_back({key, goal.scorer});
++        found = scorers.end() - 1;
++      }
++      // The longest spelling has the full first name.
++      if (goal.scorer.size() > found->name.size()) found->name = goal.scorer;
++      ++(match.competition == Competition::League ? found->league
++         : match.competition == Competition::Cup  ? found->cup
++                                                  : found->europe);
++      ++found->total;
++    }
++  }
++  std::stable_sort(scorers.begin(), scorers.end(), [](const Scorer& a, const Scorer& b) { return a.total > b.total; });
++  return scorers;
++}
++
+ // "90+2'" for added time, "105'" in extra time.
+ std::string minuteText(const TeamSchedule::Goal& goal, const bool extraTime) {
+   if (goal.minute == 0) return "";
+@@ -108,6 +145,7 @@ void FootballActivity::show(const View next) {
+ void FootballActivity::openMatch(const int index) {
+   if (index < 0 || index >= static_cast<int>(schedule.matches().size())) return;
+   openedMatch = index;
++  matchOrigin = view;
+   show(View::Match);
+ }
+ 
+@@ -124,10 +162,23 @@ Rect FootballActivity::bodyRect() const {
+   return Rect{content.x, top, content.width, content.y + content.height - top};
+ }
+ 
++// The next opponent when it plays in the league, otherwise 0.
++int32_t FootballActivity::rankedOpponent() const {
++  const size_t next = schedule.nextIndex();
++  if (next >= schedule.matches().size()) return 0;
++  const int32_t id = schedule.matches()[next].opponentId;
++  return schedule.rankOf(id) > 0 ? id : 0;
++}
++
++int FootballActivity::standingsHeight() const {
++  const int rows = rankedOpponent() != 0 ? 2 : 1;
++  return renderer.getLineHeight(SMALL_FONT_ID) + 2 + rows * renderer.getLineHeight(UI_12_FONT_ID);
++}
++
+ Rect FootballActivity::listRect() const {
+   const Rect body = bodyRect();
+   const int top =
+-      body.y + InfoPage::HEADLINE_HEIGHT + InfoPage::figuresHeight(renderer) + 4 * InfoPage::SECTION_GAP - 6;
++      body.y + InfoPage::HEADLINE_HEIGHT + standingsHeight() + 4 * InfoPage::SECTION_GAP - 6;
+   return Rect{body.x, top, body.width, body.y + body.height - InfoPage::FOOTER_HEIGHT - top};
+ }
+ 
+@@ -162,7 +213,11 @@ void FootballActivity::scrollPage(const int direction) {
+     if (direction > 0 ? pager.next() : pager.previous()) requestUpdate();
+     return;
+   }
+-  if (view == View::Table) return;
++  if (view == View::Round) {
++    openRound(shownRound + direction);
++    return;
++  }
++  if (view != View::Fixtures && view != View::News) return;
+   const bool isNews = view == View::News;
+   const int rows = isNews ? newsRows() : visibleRows();
+   const int count = isNews ? newsCount() : static_cast<int>(schedule.matches().size());
+@@ -173,6 +228,13 @@ void FootballActivity::scrollPage(const int direction) {
+   requestUpdate();
+ }
+ 
++void FootballActivity::openRound(const int matchday) {
++  if (matchday < 1 || matchday > TeamSchedule::ROUNDS) return;
++  shownRound = matchday;
++  roundPending = true;
++  requestUpdate();
++}
++
+ void FootballActivity::openMatchBy(const int direction) {
+   const int target = openedMatch + direction;
+   if (target < 0 || target >= static_cast<int>(schedule.matches().size())) return;
+@@ -226,10 +288,14 @@ void FootballActivity::showNotice(const char* text, const uint32_t milliseconds)
+ }
+ 
+ void FootballActivity::refresh(const bool requestedByUser) {
+-  const bool started = schedule.start(requestedByUser);
++  // On the matchday page only that matchday is of interest.
++  const bool started = requestedByUser && view == View::Round
++                           ? schedule.startRounds(shownRound, true)
++                           : schedule.start(requestedByUser) || (!requestedByUser && schedule.startRounds(0, false));
+   if (requestedByUser && (started || !schedule.busy())) {
+     announce = started;
+-    showNotice(started ? tr(STR_INFO_REFRESHING) : statusText(), started ? 0 : NOTICE_MS);
++    const char* problem = statusText();
++    showNotice(started ? tr(STR_INFO_REFRESHING) : problem[0] ? problem : tr(STR_INFO_REFRESHED), started ? 0 : NOTICE_MS);
+   } else if (started || schedule.problem() != TeamSchedule::Problem::None) {
+     requestUpdate();
+   }
+@@ -265,6 +331,12 @@ void FootballActivity::pollNetwork() {
+     finished();
+     return;
+   }
++  if (roundPending) {
++    roundPending = false;
++    if (view == View::Round) schedule.startRounds(shownRound, false);
++    requestUpdate();
++    return;
++  }
+   if (newsPending) {
+     newsPending = false;
+     if (news.start(olderPending)) {
+@@ -294,6 +366,7 @@ void FootballActivity::handleTap(const int x, const int y) {
+   if (y >= tab.y && y < tab.y + tab.height) {
+     const auto next = static_cast<View>(std::clamp((x - tab.x) / tab.width, 0, TABS - 1));
+     if (next == View::News && news.isOld()) loadNews(false);
++    if (next == View::Round) openRound(shownRound > 0 ? shownRound : schedule.currentRound());
+     show(next);
+     return;
+   }
+@@ -303,6 +376,28 @@ void FootballActivity::handleTap(const int x, const int y) {
+     if (y >= newsRow(0).y && row < newsRows()) openArticle(topArticle + row);
+     return;
+   }
++  if (view == View::Round) {
++    const Rect head = roundHead();
++    if (y >= head.y && y < head.y + head.height) {
++      if (x < head.x + head.width / 4) openRound(shownRound - 1);
++      if (x >= head.x + head.width * 3 / 4) openRound(shownRound + 1);
++      return;
++    }
++    // Only Frankfurt's match has a page of its own.
++    const auto* round = schedule.round(shownRound);
++    const int row = (y - head.y - head.height) / GAME_ROW_HEIGHT;
++    if (!round || y < head.y + head.height || row >= static_cast<int>(round->games.size())) return;
++    const auto& game = round->games[row];
++    if (game.homeId != TeamSchedule::TEAM_ID && game.awayId != TeamSchedule::TEAM_ID) return;
++    const auto& matches = schedule.matches();
++    for (size_t i = 0; i < matches.size(); ++i) {
++      if (matches[i].competition == Competition::League && matches[i].matchday == shownRound) {
++        openMatch(static_cast<int>(i));
++        return;
++      }
++    }
++    return;
++  }
+   if (view != View::Fixtures || schedule.matches().empty()) return;
+   const Rect list = listRect();
+   const int row = (y - list.y) / ROW_HEIGHT;
+@@ -334,7 +429,7 @@ void FootballActivity::loop() {
+   if (TouchHeaderBackButton::wasTapped(mappedInput, header) ||
+       mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+     if (view == View::Match) {
+-      show(View::Fixtures);
++      show(matchOrigin);
+     } else if (view == View::Article) {
+       RenderLock lock(*this);
+       pager.clear();
+@@ -344,7 +439,7 @@ void FootballActivity::loop() {
+     }
+     return;
+   }
+-  const bool isTab = view == View::Fixtures || view == View::Table || view == View::News;
++  const bool isTab = static_cast<int>(view) < TABS;
+   const Rect action = TouchHeaderBackButton::trailingTouchRect(header);
+   if (isTab && mappedInput.wasTapInRect(action.x, action.y, action.width, action.height)) {
+     if (view == View::News) {
+@@ -410,12 +505,12 @@ std::string FootballActivity::matchTitle(const Match& match) const {
+ }
+ 
+ void FootballActivity::drawTabs() const {
+-  const char* labels[TABS] = {tr(STR_TEAM_FIXTURES), tr(STR_TEAM_TABLE), tr(STR_NEWS)};
++  const char* labels[TABS] = {tr(STR_TEAM_FIXTURES), tr(STR_TEAM_ROUND), tr(STR_TEAM_TABLE), tr(STR_TEAM_SCORERS), tr(STR_NEWS)};
+   for (int i = 0; i < TABS; ++i) {
+     const Rect tab = tabRect(i);
+     const bool active = static_cast<int>(view) == i;
+-    InfoPage::drawCentered(renderer, UI_10_FONT_ID, tab.x, tab.width,
+-                           tab.y + (tab.height - renderer.getLineHeight(UI_10_FONT_ID)) / 2, labels[i], active);
++    InfoPage::drawCentered(renderer, SMALL_FONT_ID, tab.x, tab.width,
++                           tab.y + (tab.height - renderer.getLineHeight(SMALL_FONT_ID)) / 2, labels[i], active);
+     if (active) renderer.fillRect(tab.x, tab.y + tab.height - 3, tab.width, 3);
+   }
+   const Rect content = InfoPage::contentRect(renderer);
+@@ -527,6 +622,44 @@ void FootballActivity::drawNews(const Rect& body) const {
+   InfoPage::drawFooter(renderer, body, NEWS_NAME, status);
+ }
+ 
++// Place, points, goals and record of Frankfurt and, below it, the next opponent.
++void FootballActivity::drawStandings(const Rect& rect) const {
++  constexpr int COLUMNS = 4;
++  const char* labels[COLUMNS] = {tr(STR_TEAM_RANK), tr(STR_TEAM_POINTS), tr(STR_TEAM_GOALS), tr(STR_TEAM_RECORD)};
++  const int smallH = renderer.getLineHeight(SMALL_FONT_ID);
++  const int valueH = renderer.getLineHeight(UI_12_FONT_ID);
++  constexpr int CODE_WIDTH = 64;
++  const auto columnX = [&](const int column) {
++    return rect.x + CODE_WIDTH + (rect.width - CODE_WIDTH) * column / COLUMNS;
++  };
++  for (int i = 0; i < COLUMNS; ++i) {
++    const int x = columnX(i);
++    InfoPage::drawCentered(renderer, SMALL_FONT_ID, x + 3, columnX(i + 1) - x - 6, rect.y, labels[i], false);
++    for (int y = rect.y; y < rect.y + rect.height; y += 4) renderer.drawPixel(x, y);
++  }
++  int y = rect.y + smallH + 2;
++  for (const int32_t id : {static_cast<int32_t>(TeamSchedule::TEAM_ID), rankedOpponent()}) {
++    if (id == 0) break;
++    const bool own = id == TeamSchedule::TEAM_ID;
++    const char* code = TeamSchedule::codeOf(id);
++    renderer.drawText(UI_12_FONT_ID, rect.x, y, code ? code : "–", true,
++                      own ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
++    char values[COLUMNS][16] = {"–", "–", "–", "–"};
++    if (const int place = schedule.rankOf(id); place > 0) {
++      const auto& row = schedule.table()[place - 1];
++      snprintf(values[0], sizeof(values[0]), "%d.", place);
++      snprintf(values[1], sizeof(values[1]), "%d", row.points);
++      snprintf(values[2], sizeof(values[2]), "%d:%d", row.goalsFor, row.goalsAgainst);
++      snprintf(values[3], sizeof(values[3]), "%d-%d-%d", row.won, row.drawn, row.lost);
++    }
++    for (int i = 0; i < COLUMNS; ++i) {
++      const int x = columnX(i);
++      InfoPage::drawCentered(renderer, UI_12_FONT_ID, x + 3, columnX(i + 1) - x - 6, y, values[i], own);
++    }
++    y += valueH;
++  }
++}
++
+ void FootballActivity::drawFixtures(const Rect& body) const {
+   const auto& matches = schedule.matches();
+   int y = body.y;
+@@ -551,21 +684,8 @@ void FootballActivity::drawFixtures(const Rect& body) const {
+   }
+   y = InfoPage::drawRule(renderer, body, y + InfoPage::HEADLINE_HEIGHT + InfoPage::SECTION_GAP);
+ 
+-  char rank[8] = "–";
+-  char points[8] = "–";
+-  char goals[16] = "–";
+-  char record[16] = "–";
+-  if (const int place = schedule.rankOf(TeamSchedule::TEAM_ID); place > 0) {
+-    const auto& row = schedule.table()[place - 1];
+-    snprintf(rank, sizeof(rank), "%d.", place);
+-    snprintf(points, sizeof(points), "%d", row.points);
+-    snprintf(goals, sizeof(goals), "%d:%d", row.goalsFor, row.goalsAgainst);
+-    snprintf(record, sizeof(record), "%d-%d-%d", row.won, row.drawn, row.lost);
+-  }
+-  const int figuresH = InfoPage::figuresHeight(renderer);
+-  InfoPage::drawFigures(renderer, Rect{body.x, y, body.width, figuresH},
+-                        {tr(STR_TEAM_RANK), tr(STR_TEAM_POINTS), tr(STR_TEAM_GOALS), tr(STR_TEAM_RECORD)},
+-                        {rank, points, goals, record});
++  const int figuresH = standingsHeight();
++  drawStandings(Rect{body.x, y, body.width, figuresH});
+   InfoPage::drawRule(renderer, body, y + figuresH + InfoPage::SECTION_GAP);
+ 
+   drawList(listRect());
+@@ -584,9 +704,9 @@ void FootballActivity::drawTable(const Rect& body) const {
+   const int smallH = renderer.getLineHeight(SMALL_FONT_ID);
+   const int textH = renderer.getLineHeight(UI_10_FONT_ID);
+   const int right = body.x + body.width;
+-  const int nameX = body.x + 26;
+-  enum Column { Played, Goals, Difference, Points, COLUMNS };
+-  const char* labels[COLUMNS] = {tr(STR_TEAM_PLAYED), tr(STR_TEAM_GOALS), tr(STR_TEAM_DIFFERENCE),
++  const int nameX = body.x + 24;
++  enum Column { Played, Goals, Form, Points, COLUMNS };
++  const char* labels[COLUMNS] = {tr(STR_TEAM_PLAYED), tr(STR_TEAM_GOALS), tr(STR_TEAM_FORM),
+                                  tr(STR_TEAM_POINTS_SHORT)};
+   const auto cell = [](const TeamSchedule::TableRow& row, const int column, char* text, const size_t size) {
+     switch (column) {
+@@ -596,8 +716,8 @@ void FootballActivity::drawTable(const Rect& body) const {
+       case Goals:
+         snprintf(text, size, "%d:%d", row.goalsFor, row.goalsAgainst);
+         break;
+-      case Difference:
+-        snprintf(text, size, "%+d", row.goalsFor - row.goalsAgainst);
++      case Form:
++        text[0] = '\0';  // Drawn letter by letter
+         break;
+       default:
+         snprintf(text, size, "%d", row.points);
+@@ -605,11 +725,13 @@ void FootballActivity::drawTable(const Rect& body) const {
+     }
+   };
+   // Every column is as wide as its widest entry; the names get all the rest.
+-  constexpr int COLUMN_GAP = 11;
++  constexpr int COLUMN_GAP = 9;
++  constexpr int FORM_CELL = 11;
+   int edges[COLUMNS];
+   int edge = right;
+   for (int column = COLUMNS - 1; column >= 0; --column) {
+     int width = renderer.getTextWidth(SMALL_FONT_ID, labels[column]);
++    if (column == Form) width = TeamSchedule::FORM_MATCHES * FORM_CELL;
+     for (const auto& row : table) {
+       char text[16];
+       cell(row, column, text, sizeof(text));
+@@ -657,6 +779,20 @@ void FootballActivity::drawTable(const Rect& body) const {
+                       renderer.truncatedText(nameFont, row.name.c_str(), nameW, style).c_str(), true, style);
+     for (int column = 0; column < COLUMNS; ++column) {
+       const bool points = column == Points;
++      if (column == Form) {
++        // Newest on the right, each letter in its own cell so that the rows line up.
++        const auto form = schedule.formOf(row.teamId);
++        int x = edges[Form] - static_cast<int>(form.size()) * FORM_CELL;
++        for (const int outcome : form) {
++          InfoPage::drawCentered(renderer, SMALL_FONT_ID, x, FORM_CELL, smallY,
++                                 outcome > 0   ? tr(STR_TEAM_WON)
++                                 : outcome < 0 ? tr(STR_TEAM_LOST)
++                                               : tr(STR_TEAM_DRAWN),
++                                 false);
++          x += FORM_CELL;
++        }
++        continue;
++      }
+       cell(row, column, text, sizeof(text));
+       InfoPage::drawRight(renderer, points ? UI_10_FONT_ID : SMALL_FONT_ID, edges[column], points ? textY : smallY, text,
+                           own || points);
+@@ -665,6 +801,123 @@ void FootballActivity::drawTable(const Rect& body) const {
+   InfoPage::drawFooter(renderer, body, tr(STR_TEAM_SOURCE), statusText());
+ }
+ 
++Rect FootballActivity::roundHead() const {
++  const Rect body = bodyRect();
++  return Rect{body.x, body.y - InfoPage::SECTION_GAP, body.width, ROUND_HEAD_HEIGHT + InfoPage::SECTION_GAP};
++}
++
++// All matches of one matchday, home team above away team.
++void FootballActivity::drawRound(const Rect& body) const {
++  const Rect head = roundHead();
++  const int smallH = renderer.getLineHeight(SMALL_FONT_ID);
++  const int textH = renderer.getLineHeight(UI_10_FONT_ID);
++  const int right = body.x + body.width;
++  const int headY = head.y + (head.height - textH) / 2;
++  char text[32];
++  snprintf(text, sizeof(text), tr(STR_TEAM_MATCHDAY), shownRound);
++  InfoPage::drawCentered(renderer, UI_10_FONT_ID, head.x, head.width, headY, text, true);
++  if (shownRound > 1) renderer.drawText(UI_10_FONT_ID, head.x + 4, headY, "‹", true, EpdFontFamily::BOLD);
++  if (shownRound < TeamSchedule::ROUNDS) InfoPage::drawRight(renderer, UI_10_FONT_ID, right - 4, headY, "›", true);
++
++  const auto* round = schedule.round(shownRound);
++  if (!round) {
++    InfoPage::drawMessage(renderer, roundPending ? tr(STR_INFO_REFRESHING) : statusText());
++    return;
++  }
++  const int64_t now = TeamSchedule::localNow();
++  int top = head.y + head.height;
++  for (const auto& game : round->games) {
++    const bool own = game.homeId == TeamSchedule::TEAM_ID || game.awayId == TeamSchedule::TEAM_ID;
++    const int firstY = top + (GAME_ROW_HEIGHT - 2 * textH) / 2;
++    const int secondY = firstY + textH;
++    const int inset = (textH - smallH) / 2;
++    InfoPage::drawDottedRow(renderer, body.x, top, body.width);
++    if (own) renderer.fillRect(body.x - 10, top + 10, 4, GAME_ROW_HEIGHT - 20);
++    const int timeRight = game.goalsHome >= 0 ? right - 40 : right;
++    const int nameW = right - 124 - body.x;
++    const auto drawTeam = [&](const int32_t id, const int y, const int goals, const bool ahead) {
++      const bool bold = id == TeamSchedule::TEAM_ID;
++      const auto style = bold ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
++      renderer.drawText(UI_10_FONT_ID, body.x, y,
++                        renderer.truncatedText(UI_10_FONT_ID, schedule.nameOf(id), nameW, style).c_str(), true, style);
++      if (goals < 0) return;
++      char score[8];
++      snprintf(score, sizeof(score), "%d", goals);
++      InfoPage::drawRight(renderer, UI_10_FONT_ID, right, y, score, ahead);
++    };
++    drawTeam(game.homeId, firstY, game.goalsHome, game.goalsHome > game.goalsAway);
++    drawTeam(game.awayId, secondY, game.goalsAway, game.goalsAway > game.goalsHome);
++
++    char day[16];
++    formatDate(game.start, false, day, sizeof(day));
++    const std::string date = std::string(I18N.get(InfoPage::weekdayLabel(game.start))) + " " + day;
++    InfoPage::drawRight(renderer, SMALL_FONT_ID, timeRight, firstY + inset, date.c_str(), false);
++    formatTime(game.start, text, sizeof(text));
++    const bool running = !game.finished && game.goalsHome >= 0 && now - game.start < 3 * 60 * 60;
++    InfoPage::drawRight(renderer, SMALL_FONT_ID, timeRight, secondY + inset, running ? tr(STR_TEAM_LIVE) : text, false);
++    top += GAME_ROW_HEIGHT;
++  }
++  InfoPage::drawFooter(renderer, body, tr(STR_TEAM_SOURCE), statusText());
++}
++
++// Goals for Frankfurt by player over all competitions.
++void FootballActivity::drawScorers(const Rect& body) const {
++  const auto scorers = collectScorers(schedule.matches());
++  if (scorers.empty()) {
++    InfoPage::drawMessage(renderer, tr(STR_TEAM_NO_GOALS));
++    return;
++  }
++  const bool europe = std::any_of(scorers.begin(), scorers.end(), [](const Scorer& entry) { return entry.europe > 0; });
++  const int smallH = renderer.getLineHeight(SMALL_FONT_ID);
++  const int textH = renderer.getLineHeight(UI_10_FONT_ID);
++  const int right = body.x + body.width;
++  const int nameX = body.x + 30;
++  const int headY = body.y - 4;
++  // Total, then the competitions towards the names; all columns equally wide.
++  constexpr int COLUMN = 58;
++  struct Column {
++    const char* label;
++    int Scorer::* value;
++  };
++  std::vector<Column> columns = {{tr(STR_TEAM_TOTAL), &Scorer::total}, {tr(STR_TEAM_CUP_COLUMN), &Scorer::cup}};
++  if (europe) columns.push_back({tr(STR_TEAM_EUROPE_COLUMN), &Scorer::europe});
++  columns.push_back({tr(STR_TEAM_LEAGUE), &Scorer::league});
++  for (size_t i = 0; i < columns.size(); ++i) {
++    InfoPage::drawRight(renderer, SMALL_FONT_ID, right - static_cast<int>(i) * COLUMN, headY, columns[i].label, false);
++  }
++  const int nameW = right - static_cast<int>(columns.size()) * COLUMN + 10 - nameX;
++
++  int top = headY + smallH + 4;
++  const int rows = std::min(static_cast<int>(scorers.size()),
++                            (body.y + body.height - InfoPage::FOOTER_HEIGHT - top) / SCORER_ROW_HEIGHT);
++  int rank = 0;
++  for (int i = 0; i < rows; ++i, top += SCORER_ROW_HEIGHT) {
++    const auto& scorer = scorers[i];
++    // Equal goals share a place.
++    const bool shared = i > 0 && scorers[i - 1].total == scorer.total;
++    if (!shared) rank = i + 1;
++    const int textY = top + (SCORER_ROW_HEIGHT - textH) / 2;
++    const int smallY = top + (SCORER_ROW_HEIGHT - smallH) / 2;
++    InfoPage::drawDottedRow(renderer, body.x, top, body.width);
++    char text[12];
++    snprintf(text, sizeof(text), "%d", rank);
++    if (!shared) renderer.drawText(SMALL_FONT_ID, body.x, smallY, text);
++    renderer.drawText(UI_10_FONT_ID, nameX, textY,
++                      renderer.truncatedText(UI_10_FONT_ID, scorer.name.c_str(), nameW).c_str());
++    for (size_t column = 0; column < columns.size(); ++column) {
++      snprintf(text, sizeof(text), "%d", scorer.*(columns[column].value));
++      const int edge = right - static_cast<int>(column) * COLUMN;
++      if (column == 0) {
++        InfoPage::drawRight(renderer, UI_10_FONT_ID, edge, textY, text, true);
++      } else {
++        InfoPage::drawRight(renderer, SMALL_FONT_ID, edge, smallY, scorer.*(columns[column].value) > 0 ? text : "–",
++                            false);
++      }
++    }
++  }
++  InfoPage::drawFooter(renderer, body, tr(STR_TEAM_SOURCE), statusText());
++}
++
+ // Home goals on the left, away goals on the right, the score between them.
+ int FootballActivity::drawGoals(const Match& match, const Rect& rect) const {
+   const int rows = std::min(static_cast<int>(match.goals.size()), rect.height / GOAL_ROW_HEIGHT);
+@@ -880,6 +1133,10 @@ void FootballActivity::render(RenderLock&&) {
+     drawNews(bodyRect());
+   } else if (matches.empty()) {
+     InfoPage::drawMessage(renderer, statusText());
++  } else if (view == View::Round) {
++    drawRound(bodyRect());
++  } else if (view == View::Scorers) {
++    drawScorers(bodyRect());
+   } else if (view == View::Table) {
+     drawTable(bodyRect());
+   } else {
+diff --git a/src/activities/util/FootballActivity.h b/src/activities/util/FootballActivity.h
+index 4d6aa83b6..b78ddcdbb 100644
+--- a/src/activities/util/FootballActivity.h
++++ b/src/activities/util/FootballActivity.h
+@@ -8,8 +8,8 @@
+ #include "network/NewsFeed.h"
+ #include "network/TeamSchedule.h"
+ 
+-// Everything about Eintracht Frankfurt: next match and all fixtures, the league
+-// table, a page per match, and the articles of sge4ever.de. Matches come from
++// Everything about Eintracht Frankfurt: next match and all fixtures, the
++// matchdays and table of the league, scorers, a page per match, and the articles of sge4ever.de. Matches come from
+ // the saved reading at once and are refreshed when it is old; news are loaded
+ // when their tab is opened.
+ class FootballActivity final : public Activity {
+@@ -24,12 +24,13 @@ class FootballActivity final : public Activity {
+   bool preventAutoSleep() override { return schedule.busy() || news.busy(); }
+ 
+  private:
+-  enum class View : uint8_t { Fixtures, Table, News, Match, Article };  // The first three are tabs
++  enum class View : uint8_t { Fixtures, Round, Table, Scorers, News, Match, Article };  // The first five are tabs
+ 
+   void refresh(bool requestedByUser);
+   void show(View next);
+   void openMatch(int index);
+   void openMatchBy(int direction);
++  void openRound(int matchday);
+   void openArticle(int index);
+   void loadNews(bool older);
+   void pollNetwork();
+@@ -45,9 +46,15 @@ class FootballActivity final : public Activity {
+   int newsCount() const;
+ 
+   void drawTabs() const;
++  int32_t rankedOpponent() const;
++  int standingsHeight() const;
++  void drawStandings(const Rect& rect) const;
+   void drawFixtures(const Rect& body) const;
+   void drawList(const Rect& rect) const;
++  Rect roundHead() const;
++  void drawRound(const Rect& body) const;
+   void drawTable(const Rect& body) const;
++  void drawScorers(const Rect& body) const;
+   void drawNews(const Rect& body) const;
+   void drawMatch(const Rect& content) const;
+   int drawGoals(const TeamSchedule::Match& match, const Rect& rect) const;
+@@ -62,6 +69,9 @@ class FootballActivity final : public Activity {
+   View view = View::Fixtures;
+   int topRow = 0;
+   int openedMatch = 0;
++  View matchOrigin = View::Fixtures;
++  int shownRound = 0;
++  bool roundPending = false;
+   NewsFeed news;
+   TextPager pager;
+   int topArticle = 0;
+diff --git a/src/components/InfoPage.cpp b/src/components/InfoPage.cpp
+index a405115e9..ceafb2630 100644
+--- a/src/components/InfoPage.cpp
++++ b/src/components/InfoPage.cpp
+@@ -4,6 +4,7 @@
+ #include <HalStorage.h>
+ 
+ #include <algorithm>
++#include <cstdio>
+ 
+ #include "TouchHeaderBackButton.h"
+ #include "UITheme.h"
+@@ -28,6 +29,18 @@ bool drawImage(const GfxRenderer& renderer, const char* path, const int x, const
+   file.close();
+   return drawn;
+ }
++
++void civilDate(const int64_t localSeconds, int& year, int& month, int& day) {
++  const int64_t z = localSeconds / 86400 + 719468;
++  const int era = static_cast<int>(z / 146097);
++  const int dayOfEra = static_cast<int>(z - static_cast<int64_t>(era) * 146097);
++  const int yearOfEra = (dayOfEra - dayOfEra / 1460 + dayOfEra / 36524 - dayOfEra / 146096) / 365;
++  const int dayOfYear = dayOfEra - (365 * yearOfEra + yearOfEra / 4 - yearOfEra / 100);
++  const int shifted = (5 * dayOfYear + 2) / 153;
++  day = dayOfYear - (153 * shifted + 2) / 5 + 1;
++  month = shifted < 10 ? shifted + 3 : shifted - 9;
++  year = yearOfEra + era * 400 + (month <= 2 ? 1 : 0);
++}
+ }  // namespace
+ 
+ Rect contentRect(const GfxRenderer& renderer) {
+@@ -129,4 +142,20 @@ StrId weekdayLabel(const int64_t localSeconds) {
+   return WEEKDAYS[(localSeconds / 86400 + 3) % 7];  // 1 January 1970 was a Thursday
+ }
+ 
++void formatDate(const int64_t localSeconds, const bool withYear, char* text, const size_t size) {
++  int year = 0, month = 0, day = 0;
++  civilDate(localSeconds, year, month, day);
++  const char* weekday = I18N.get(weekdayLabel(localSeconds));
++  if (withYear) {
++    snprintf(text, size, "%s, %02d.%02d.%04d", weekday, day, month, year);
++  } else {
++    snprintf(text, size, "%02d.%02d.", day, month);
++  }
++}
++
++void formatTime(const int64_t localSeconds, char* text, const size_t size) {
++  snprintf(text, size, "%02d:%02d", static_cast<int>(localSeconds / 3600 % 24),
++           static_cast<int>(localSeconds / 60 % 60));
++}
++
+ }  // namespace InfoPage
+diff --git a/src/components/InfoPage.h b/src/components/InfoPage.h
+index ccd955202..f334b9398 100644
+--- a/src/components/InfoPage.h
++++ b/src/components/InfoPage.h
+@@ -43,5 +43,9 @@ void drawFooter(const GfxRenderer& renderer, const Rect& content, const char* le
+ 
+ // "Sa" for the day that contains these local seconds.
+ StrId weekdayLabel(int64_t localSeconds);
++// "Sa, 09.01.2027" with the year, "09.01." without.
++void formatDate(int64_t localSeconds, bool withYear, char* text, size_t size);
++// "15:30"
++void formatTime(int64_t localSeconds, char* text, size_t size);
+ 
+ }  // namespace InfoPage
+diff --git a/src/components/StatsHomeUi.cpp b/src/components/StatsHomeUi.cpp
+index b5b11582c..9eabeb837 100644
+--- a/src/components/StatsHomeUi.cpp
++++ b/src/components/StatsHomeUi.cpp
+@@ -169,7 +169,10 @@ void StatsHomeUi::draw(UiScreen& screen) {
+   int coverW = (width - (COVER_COLUMNS - 1) * COLUMN_GAP) / COVER_COLUMNS;
+   int coverH = coverW * 3 / 2;
+   const int fixed = FEATURED_COVER_HEIGHT + SECTION_GAP + figuresH + 2 * SECTION_GAP;
+-  const int chartReserve = !landscape ? CHART_MIN_HEIGHT + 2 * SECTION_GAP : 0;
++  const bool showMatch = !landscape && !data.matchTeams.empty();
++  const int matchH = showMatch ? renderer.getLineHeight(UI_10_FONT_ID) : 0;
++  const int matchSection = showMatch ? matchH + 2 * SECTION_GAP : 0;
++  const int chartReserve = matchSection + (!landscape ? CHART_MIN_HEIGHT + 2 * SECTION_GAP : 0);
+   const int maxCoverH = contentBottom - y - fixed - chartReserve - SECTION_GAP - coverLabelH;
+   if (coverH > maxCoverH) {
+     coverH = std::max(0, maxCoverH);
+@@ -189,13 +192,26 @@ void StatsHomeUi::draw(UiScreen& screen) {
+   if (!landscape) {
+     rule(y);
+     y += SECTION_GAP;
+-    const int chartH = std::min(CHART_MAX_HEIGHT, contentBottom - y - SECTION_GAP - coverSection);
++    const int chartH = std::min(CHART_MAX_HEIGHT, contentBottom - y - SECTION_GAP - coverSection - matchSection);
+     drawWeekChart(section(y, chartH));
+     y += chartH + SECTION_GAP;
+   }
+   if (data.hasStatsPage) {
+     screen.frame().hit(section(statsTop, y - statsTop), SELECT, static_cast<int16_t>(STATS_ACTION), fui::InputTouch);
+   }
++  if (showMatch) {
++    rule(y);
++    y += SECTION_GAP;
++    const int timeW = renderer.getTextWidth(SMALL_FONT_ID, data.matchTime.c_str());
++    renderer.drawText(UI_10_FONT_ID, left, y,
++                      renderer.truncatedText(UI_10_FONT_ID, data.matchTeams.c_str(), width - timeW - 12,
++                                             EpdFontFamily::BOLD).c_str(),
++                      true, EpdFontFamily::BOLD);
++    renderer.drawText(SMALL_FONT_ID, left + width - timeW, y + (matchH - smallH) / 2, data.matchTime.c_str());
++    screen.frame().hit(section(y - SECTION_GAP, matchSection), SELECT, static_cast<int16_t>(MATCH_ACTION),
++                       fui::InputTouch);
++    y += matchH + SECTION_GAP;
++  }
+   if (drawCoverRow) {
+     rule(y);
+     y += SECTION_GAP;
+diff --git a/src/components/StatsHomeUi.h b/src/components/StatsHomeUi.h
+index a74b1d57d..c172f1a42 100644
+--- a/src/components/StatsHomeUi.h
++++ b/src/components/StatsHomeUi.h
+@@ -2,6 +2,7 @@
+ 
+ #include <array>
+ #include <cstdint>
++#include <string>
+ 
+ #include "CoverGridHomeUi.h"
+ #include "activities/reader/BookReadingStats.h"
+@@ -18,6 +19,8 @@ struct ReadingHomeData {
+   bool showStats = false;
+   bool hasStatsPage = false;
+   bool hasSavedItems = false;
++  std::string matchTeams;  // "SGE – S04"; empty without a saved fixture
++  std::string matchTime;   // "Sa 09.01. · 15:30"
+ };
+ 
+ // Home screen with the current book, the reading statistics of the running
+@@ -29,6 +32,8 @@ class StatsHomeUi final : public CoverGridHomeUi {
+   static constexpr int WEATHER_ACTION = 1000;
+   // The figures and the week chart open the full statistics.
+   static constexpr int STATS_ACTION = 1001;
++  // The next match opens the Eintracht pages.
++  static constexpr int MATCH_ACTION = 1002;
+ 
+   StatsHomeUi(GfxRenderer& renderer, const HomeWeather& weather) : CoverGridHomeUi(renderer), weather(weather) {}
+   int maxBooks() const override { return ReadingHomeData::BOOKS; }
+diff --git a/src/network/TeamSchedule.cpp b/src/network/TeamSchedule.cpp
+index 65e7e305b..4707c6a63 100644
+--- a/src/network/TeamSchedule.cpp
++++ b/src/network/TeamSchedule.cpp
+@@ -18,6 +18,7 @@
+ 
+ namespace {
+ constexpr char PATH[] = "/.crosspoint/eintracht.json";
++constexpr char ROUNDS_PATH[] = "/.crosspoint/bundesliga.json";
+ constexpr const char* OLD_PATHS[] = {"/.crosspoint/team_schedule.json", "/.crosspoint/team_season.json",
+                                      "/.crosspoint/team_matches.json"};
+ constexpr char API[] = "https://api.openligadb.de";
+@@ -211,6 +212,54 @@ int64_t TeamSchedule::localNow() {
+   return now == 0 ? 0 : now + (static_cast<int64_t>(SETTINGS.clockUtcOffsetQ) - 48) * 15 * 60;
+ }
+ 
++int TeamSchedule::currentRound() const {
++  const auto& source = newFixtures.empty() ? fixtures : newFixtures;
++  const int64_t now = localNow();
++  const Match* last = nullptr;
++  for (const auto& match : source) {
++    if (match.competition != Competition::League) continue;
++    const bool over = match.finished || (now != 0 && match.start + MATCH_SECONDS < now);
++    if (!over) {
++      // Frankfurt may have played while the others still have to.
++      const bool stillOn = last && now - last->start < 5 * DAY_SECONDS / 2 && match.start - now > DAY_SECONDS;
++      return stillOn ? last->matchday : match.matchday;
++    }
++    last = &match;
++  }
++  return last ? last->matchday : 0;
++}
++
++const TeamSchedule::Round* TeamSchedule::round(const int matchday) const {
++  const auto found =
++      std::find_if(rounds.begin(), rounds.end(), [&](const Round& entry) { return entry.matchday == matchday; });
++  return found == rounds.end() ? nullptr : &*found;
++}
++
++const char* TeamSchedule::nameOf(const int32_t teamId) const {
++  const int rank = rankOf(teamId);
++  return rank > 0 ? standings[rank - 1].name.c_str() : "";
++}
++
++std::vector<int> TeamSchedule::formOf(const int32_t teamId) const {
++  struct Played {
++    int64_t start;
++    int outcome;
++  };
++  std::vector<Played> played;
++  for (const auto& entry : rounds) {
++    for (const auto& game : entry.games) {
++      if (!game.finished || game.goalsHome < 0 || (game.homeId != teamId && game.awayId != teamId)) continue;
++      const int margin = game.homeId == teamId ? game.goalsHome - game.goalsAway : game.goalsAway - game.goalsHome;
++      played.push_back({game.start, margin > 0 ? 1 : margin < 0 ? -1 : 0});
++    }
++  }
++  std::sort(played.begin(), played.end(), [](const Played& a, const Played& b) { return a.start < b.start; });
++  std::vector<int> form;
++  const size_t first = played.size() > FORM_MATCHES ? played.size() - FORM_MATCHES : 0;
++  for (size_t i = first; i < played.size(); ++i) form.push_back(played[i].outcome);
++  return form;
++}
++
+ const char* TeamSchedule::stadiumOf(const Match& match) {
+   // The cup final has a fixed venue, whoever is listed first.
+   if (match.competition == Competition::Cup && match.round == "Finale") return "Olympiastadion Berlin";
+@@ -241,7 +290,7 @@ size_t TeamSchedule::nextIndex() const {
+   return index;
+ }
+ 
+-void TeamSchedule::load() {
++void TeamSchedule::load(const bool withRounds) {
+   for (const char* old : OLD_PATHS) {
+     if (Storage.exists(old)) Storage.remove(old);
+   }
+@@ -293,6 +342,7 @@ void TeamSchedule::load() {
+   europeCheckedAt = doc["europe"] | static_cast<int64_t>(0);
+   figuresCheckedAt = doc["figures"] | static_cast<int64_t>(0);
+   officialsCheckedAt = doc["officials"] | static_cast<int64_t>(0);
++  if (withRounds) loadRounds();
+ }
+ 
+ bool TeamSchedule::save() const {
+@@ -376,6 +426,26 @@ bool TeamSchedule::start(const bool requestedByUser) {
+   if (lastProblem != Problem::None) return false;
+   byUser = requestedByUser;
+   fetched = false;
++  roundQueue.clear();
++  stage = Stage::Joining;
++  return true;
++}
++
++bool TeamSchedule::startRounds(const int matchday, const bool requestedByUser) {
++  if (busy() || fixtures.empty()) return false;
++  byUser = requestedByUser;
++  newSeason = season;
++  queueRounds(matchday);
++  if (roundQueue.empty()) return false;
++  const auto state = wifi.start();
++  lastProblem = state == QuietWifi::State::NoNetwork ? Problem::NoNetwork
++                : state == QuietWifi::State::Failed  ? Problem::NoConnection
++                                                     : Problem::None;
++  if (lastProblem != Problem::None) {
++    roundQueue.clear();
++    return false;
++  }
++  fetched = false;
+   stage = Stage::Joining;
+   return true;
+ }
+@@ -397,7 +467,7 @@ bool TeamSchedule::poll() {
+   }
+   switch (stage) {
+     case Stage::Joining:
+-      stage = Stage::Fixtures;
++      stage = roundQueue.empty() ? Stage::Fixtures : Stage::Rounds;
+       break;
+     case Stage::Fixtures:
+       fetched = fetchFixtures();
+@@ -422,8 +492,17 @@ bool TeamSchedule::poll() {
+       break;
+     case Stage::Officials:
+       if (officialsWanted()) fetchOfficials();
+-      stage = Stage::Done;
++      // The rounds belong to the fixtures just read.
++      queueRounds(0);
++      stage = roundQueue.empty() ? Stage::Done : Stage::Rounds;
++      break;
++    case Stage::Rounds: {
++      const int matchday = roundQueue.front();
++      roundQueue.erase(roundQueue.begin());
++      if (!fetchRound(matchday) && !fetched) lastProblem = Problem::NoData;
++      if (roundQueue.empty()) stage = Stage::Done;
+       break;
++    }
+     default:
+       break;
+   }
+@@ -431,6 +510,20 @@ bool TeamSchedule::poll() {
+ }
+ 
+ void TeamSchedule::finishRefresh() {
++  if (fetched && season != newSeason) rounds.clear();
++  if (!newRounds.empty()) {
++    for (auto& loaded : newRounds) {
++      const auto known = std::find_if(rounds.begin(), rounds.end(),
++                                      [&](const Round& entry) { return entry.matchday == loaded.matchday; });
++      if (known == rounds.end()) {
++        rounds.push_back(std::move(loaded));
++      } else {
++        *known = std::move(loaded);
++      }
++    }
++    season = newSeason;
++    saveRounds();
++  }
+   if (fetched) {
+     std::sort(newFixtures.begin(), newFixtures.end(),
+               [](const Match& a, const Match& b) { return a.start < b.start; });
+@@ -449,6 +542,8 @@ void TeamSchedule::stop() {
+   fetched = false;
+   newFixtures.clear();
+   newStandings.clear();
++  newRounds.clear();
++  roundQueue.clear();
+ }
+ 
+ void TeamSchedule::keepPrevious(const Competition competition) {
+@@ -782,3 +877,114 @@ void TeamSchedule::fetchOfficials() {
+   LOG_INF("TEAM", "Referees for %d matches", found);
+   officialsCheckedAt = localNow();
+ }
++
++// Finished matchdays never change, so each of them is loaded only once.
++bool TeamSchedule::roundWanted(const int matchday) const {
++  const Round* known = season == newSeason ? round(matchday) : nullptr;
++  if (!known || known->games.empty()) return true;
++  const int64_t now = localNow();
++  const bool complete =
++      std::all_of(known->games.begin(), known->games.end(), [](const Game& game) { return game.finished; });
++  if (complete || now == 0) return false;
++  if (byUser) return true;
++  const bool running = std::any_of(known->games.begin(), known->games.end(),
++                                   [&](const Game& game) { return !game.finished && game.start < now; });
++  return now < known->fetchedAt || now - known->fetchedAt >= (running ? RESULT_RETRY_SECONDS : REFRESH_SECONDS);
++}
++
++void TeamSchedule::queueRounds(const int matchday) {
++  roundQueue.clear();
++  // What the user is looking at comes first.
++  if (matchday > 0 && matchday <= ROUNDS && roundWanted(matchday)) roundQueue.push_back(matchday);
++  const int current = currentRound();
++  for (int i = current; i > 0 && i >= current - FORM_MATCHES; --i) {
++    if (i != matchday && roundWanted(i)) roundQueue.push_back(i);
++  }
++}
++
++bool TeamSchedule::fetchRound(const int matchday) {
++  JsonDocument filter;
++  const JsonObject kept = filter[0].to<JsonObject>();
++  for (const char* key : {"matchDateTime", "matchIsFinished"}) kept[key] = true;
++  for (const char* team : {"team1", "team2"}) kept[team]["teamId"] = true;
++  for (const char* key : {"resultTypeID", "pointsTeam1", "pointsTeam2"}) kept["matchResults"][0][key] = true;
++  for (const char* key : {"scoreTeam1", "scoreTeam2"}) kept["goals"][0][key] = true;
++  JsonDocument doc;
++  if (!requestJson(std::string(API) + "/getmatchdata/bl1/" + std::to_string(newSeason) + "/" + std::to_string(matchday),
++                   doc, MAX_MATCHES_BYTES, &filter)) {
++    return false;
++  }
++  Round loaded;
++  loaded.matchday = matchday;
++  loaded.fetchedAt = localNow();
++  for (const JsonObjectConst entry : doc.as<JsonArrayConst>()) {
++    Game game;
++    game.start = parseLocal(entry["matchDateTime"]);
++    game.homeId = entry["team1"]["teamId"] | 0;
++    game.awayId = entry["team2"]["teamId"] | 0;
++    game.finished = entry["matchIsFinished"] | false;
++    for (const JsonObjectConst result : entry["matchResults"].as<JsonArrayConst>()) {
++      if (result["resultTypeID"] == HALF_TIME) continue;
++      game.goalsHome = result["pointsTeam1"] | -1;
++      game.goalsAway = result["pointsTeam2"] | -1;
++    }
++    if (!game.finished && game.start <= loaded.fetchedAt) {
++      // No result yet: the goals so far are the running score.
++      game.goalsHome = std::max<int8_t>(game.goalsHome, 0);
++      game.goalsAway = std::max<int8_t>(game.goalsAway, 0);
++      for (const JsonObjectConst goal : entry["goals"].as<JsonArrayConst>()) {
++        game.goalsHome = std::max<int8_t>(game.goalsHome, goal["scoreTeam1"] | 0);
++        game.goalsAway = std::max<int8_t>(game.goalsAway, goal["scoreTeam2"] | 0);
++      }
++    }
++    if (game.start != 0) loaded.games.push_back(game);
++  }
++  if (loaded.games.empty()) return false;
++  std::stable_sort(loaded.games.begin(), loaded.games.end(),
++                   [](const Game& a, const Game& b) { return a.start < b.start; });
++  newRounds.push_back(std::move(loaded));
++  return true;
++}
++
++void TeamSchedule::loadRounds() {
++  rounds.clear();
++  if (!Storage.exists(ROUNDS_PATH)) return;
++  std::string raw;
++  JsonDocument doc;
++  if (!Storage.readFileToString("TEAM", ROUNDS_PATH, MAX_FILE_BYTES, raw) || deserializeJson(doc, raw)) {
++    LOG_ERR("TEAM", "Cannot read saved matchdays");
++    return;
++  }
++  if ((doc["season"] | 0) != season) return;
++  for (const JsonObjectConst entry : doc["rounds"].as<JsonArrayConst>()) {
++    Round saved;
++    saved.matchday = entry["day"] | 0;
++    saved.fetchedAt = entry["at"] | static_cast<int64_t>(0);
++    for (const JsonArrayConst row : entry["games"].as<JsonArrayConst>()) {
++      saved.games.push_back({row[0], row[1], row[2], row[3], row[4], row[5].as<int>() != 0});
++    }
++    rounds.push_back(std::move(saved));
++  }
++}
++
++void TeamSchedule::saveRounds() const {
++  JsonDocument doc;
++  doc["season"] = season;
++  for (const auto& entry : rounds) {
++    const JsonObject saved = doc["rounds"].add<JsonObject>();
++    saved["day"] = entry.matchday;
++    saved["at"] = entry.fetchedAt;
++    for (const auto& game : entry.games) {
++      const JsonArray row = saved["games"].add<JsonArray>();
++      row.add(game.start);
++      row.add(game.homeId);
++      row.add(game.awayId);
++      row.add(game.goalsHome);
++      row.add(game.goalsAway);
++      row.add(game.finished ? 1 : 0);
++    }
++  }
++  String out;
++  serializeJson(doc, out);
++  if (!Storage.writeFile(ROUNDS_PATH, out)) LOG_ERR("TEAM", "Cannot save matchdays");
++}
+diff --git a/src/network/TeamSchedule.h b/src/network/TeamSchedule.h
+index 7cd4730bc..1c36f190c 100644
+--- a/src/network/TeamSchedule.h
++++ b/src/network/TeamSchedule.h
+@@ -68,9 +68,33 @@ class TeamSchedule {
+     int points = 0;
+   };
+ 
+-  void load();
++  // A match of any two league teams.
++  struct Game {
++    int64_t start = 0;  // German local seconds
++    int32_t homeId = 0;
++    int32_t awayId = 0;
++    int8_t goalsHome = -1;  // -1 before kick-off; the running score until the end
++    int8_t goalsAway = -1;
++    bool finished = false;
++  };
++  struct Round {
++    int matchday = 0;
++    int64_t fetchedAt = 0;
++    std::vector<Game> games;  // By kick-off
++  };
++  static constexpr int ROUNDS = 34;
++  static constexpr int FORM_MATCHES = 5;
++
++  void load(bool withRounds = true);
+   const std::vector<Match>& matches() const { return fixtures; }
+   const std::vector<TableRow>& table() const { return standings; }
++  // The matchday being played, or the next one; 0 without fixtures.
++  int currentRound() const;
++  // nullptr until it was loaded once.
++  const Round* round(int matchday) const;
++  const char* nameOf(int32_t teamId) const;
++  // Latest results of a league team, oldest first: 1 won, 0 drawn, -1 lost.
++  std::vector<int> formOf(int32_t teamId) const;
+   // Where the match is played, or nullptr when that is not known.
+   static const char* stadiumOf(const Match& match);
+   // "BVB", or nullptr for clubs outside the league.
+@@ -85,6 +109,8 @@ class TeamSchedule {
+ 
+   // Automatic refreshes happen twice a day, and after a match until its result is in.
+   bool start(bool requestedByUser);
++  // Loads what is missing for the form column and, when it is not 0, this matchday.
++  bool startRounds(int matchday, bool requestedByUser);
+   // Call from the activity loop. Each call makes at most one request, which
+   // blocks for a moment. True when the refresh has ended: call finishRefresh()
+   // while nothing is being painted.
+@@ -93,7 +119,7 @@ class TeamSchedule {
+   void stop();
+ 
+  private:
+-  enum class Stage : uint8_t { Idle, Joining, Fixtures, Table, Cup, Europe, Figures, Officials, Done };
++  enum class Stage : uint8_t { Idle, Joining, Fixtures, Table, Cup, Europe, Figures, Officials, Rounds, Done };
+ 
+   bool isDue() const;
+   bool save() const;
+@@ -104,12 +130,18 @@ class TeamSchedule {
+   void fetchEurope();
+   void fetchFigures();
+   void fetchOfficials();
++  bool fetchRound(int matchday);
++  bool roundWanted(int matchday) const;
++  void queueRounds(int matchday);
++  void loadRounds();
++  void saveRounds() const;
+   bool figuresWanted() const;
+   bool officialsWanted() const;
+   void keepPrevious(Competition competition);
+ 
+   std::vector<Match> fixtures;
+   std::vector<TableRow> standings;
++  std::vector<Round> rounds;
+   int season = 0;
+   int64_t fetchedAt = 0;  // Local seconds
+   int64_t europeCheckedAt = 0;
+@@ -119,6 +151,8 @@ class TeamSchedule {
+   // Collected by the running refresh.
+   std::vector<Match> newFixtures;
+   std::vector<TableRow> newStandings;
++  std::vector<Round> newRounds;
++  std::vector<int> roundQueue;
+   int newSeason = 0;
+   int europeIndex = 0;
+   bool fetched = false;
+-- 
+2.43.0
+

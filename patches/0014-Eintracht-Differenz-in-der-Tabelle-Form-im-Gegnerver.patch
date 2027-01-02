@@ -1,0 +1,214 @@
+From bb77c7f70c547a299ce89481f17312ca2e2ab2fc Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 17:15:08 +0100
+Subject: [PATCH] Eintracht: Differenz in der Tabelle, Form im Gegnervergleich
+
+---
+ lib/I18n/translations/english.yaml       |  1 +
+ lib/I18n/translations/german.yaml        |  3 +-
+ src/activities/util/FootballActivity.cpp | 71 +++++++++++++-----------
+ src/activities/util/FootballActivity.h   |  1 +
+ 4 files changed, 43 insertions(+), 33 deletions(-)
+
+diff --git a/lib/I18n/translations/english.yaml b/lib/I18n/translations/english.yaml
+index ea55cc67d..5682f7efc 100644
+--- a/lib/I18n/translations/english.yaml
++++ b/lib/I18n/translations/english.yaml
+@@ -552,6 +552,7 @@ STR_TEAM_SEASON_OVER: "Season Over"
+ STR_TEAM_SOURCE: "Data: OpenLigaDB"
+ STR_TEAM_ROUND: "Matchday"
+ STR_TEAM_SCORERS: "Scorers"
++STR_TEAM_DIFFERENCE: "GD"
+ STR_TEAM_FORM: "Form"
+ STR_TEAM_LIVE: "live"
+ STR_TEAM_TOTAL: "Total"
+diff --git a/lib/I18n/translations/german.yaml b/lib/I18n/translations/german.yaml
+index ee5a47b0d..0e914214c 100644
+--- a/lib/I18n/translations/german.yaml
++++ b/lib/I18n/translations/german.yaml
+@@ -450,6 +450,7 @@ STR_TEAM_SEASON_OVER: "Saison beendet"
+ STR_TEAM_SOURCE: "Daten: OpenLigaDB"
+ STR_TEAM_ROUND: "Spieltag"
+ STR_TEAM_SCORERS: "Torjäger"
++STR_TEAM_DIFFERENCE: "Diff."
+ STR_TEAM_FORM: "Form"
+ STR_TEAM_LIVE: "läuft"
+ STR_TEAM_TOTAL: "Ges."
+@@ -470,7 +471,7 @@ STR_TEAM_CUP: "DFB-Pokal"
+ STR_TEAM_EUROPE: "Europapokal"
+ STR_TEAM_CUP_SHORT: "P"
+ STR_TEAM_EUROPE_SHORT: "E"
+-STR_TEAM_PLAYED: "Sp"
++STR_TEAM_PLAYED: "Sp."
+ STR_TEAM_POINTS_SHORT: "Pkt."
+ STR_TEAM_HALF_TIME: "Halbzeit %d:%d"
+ STR_TEAM_EXTRA_TIME: "n. V."
+diff --git a/src/activities/util/FootballActivity.cpp b/src/activities/util/FootballActivity.cpp
+index 48c6120b4..a55e27a36 100644
+--- a/src/activities/util/FootballActivity.cpp
++++ b/src/activities/util/FootballActivity.cpp
+@@ -35,6 +35,7 @@ constexpr int GOAL_ROW_HEIGHT = 28;
+ constexpr int COMPARISON_HEIGHT = 40;
+ constexpr uint32_t NOTICE_MS = 1500;
+ constexpr int BAR_HEIGHT = 5;
++constexpr int FORM_CELL = 12;
+ constexpr int PAST_ROWS = 2;  // Results shown above the next match
+ 
+ using InfoPage::formatDate;
+@@ -172,7 +173,7 @@ int32_t FootballActivity::rankedOpponent() const {
+ 
+ int FootballActivity::standingsHeight() const {
+   const int rows = rankedOpponent() != 0 ? 2 : 1;
+-  return renderer.getLineHeight(SMALL_FONT_ID) + 2 + rows * renderer.getLineHeight(UI_12_FONT_ID);
++  return renderer.getLineHeight(SMALL_FONT_ID) + 2 + rows * (renderer.getLineHeight(UI_10_FONT_ID) + 2);
+ }
+ 
+ Rect FootballActivity::listRect() const {
+@@ -622,13 +623,28 @@ void FootballActivity::drawNews(const Rect& body) const {
+   InfoPage::drawFooter(renderer, body, NEWS_NAME, status);
+ }
+ 
+-// Place, points, goals and record of Frankfurt and, below it, the next opponent.
++// Latest results as letters in cells of equal width, the newest on the right.
++void FootballActivity::drawForm(const int32_t teamId, const int x, const int y) const {
++  const auto form = schedule.formOf(teamId);
++  int cell = x + (TeamSchedule::FORM_MATCHES - static_cast<int>(form.size())) * FORM_CELL;
++  for (const int outcome : form) {
++    InfoPage::drawCentered(renderer, SMALL_FONT_ID, cell, FORM_CELL, y,
++                           outcome > 0   ? tr(STR_TEAM_WON)
++                           : outcome < 0 ? tr(STR_TEAM_LOST)
++                                         : tr(STR_TEAM_DRAWN),
++                           false);
++    cell += FORM_CELL;
++  }
++}
++
++// Place, points, goals, record and form of Frankfurt and, below it, the next opponent.
+ void FootballActivity::drawStandings(const Rect& rect) const {
+-  constexpr int COLUMNS = 4;
+-  const char* labels[COLUMNS] = {tr(STR_TEAM_RANK), tr(STR_TEAM_POINTS), tr(STR_TEAM_GOALS), tr(STR_TEAM_RECORD)};
++  constexpr int COLUMNS = 5;
++  const char* labels[COLUMNS] = {tr(STR_TEAM_RANK), tr(STR_TEAM_POINTS), tr(STR_TEAM_GOALS), tr(STR_TEAM_RECORD),
++                                 tr(STR_TEAM_FORM)};
+   const int smallH = renderer.getLineHeight(SMALL_FONT_ID);
+-  const int valueH = renderer.getLineHeight(UI_12_FONT_ID);
+-  constexpr int CODE_WIDTH = 64;
++  const int valueH = renderer.getLineHeight(UI_10_FONT_ID) + 2;
++  constexpr int CODE_WIDTH = 50;
+   const auto columnX = [&](const int column) {
+     return rect.x + CODE_WIDTH + (rect.width - CODE_WIDTH) * column / COLUMNS;
+   };
+@@ -642,9 +658,9 @@ void FootballActivity::drawStandings(const Rect& rect) const {
+     if (id == 0) break;
+     const bool own = id == TeamSchedule::TEAM_ID;
+     const char* code = TeamSchedule::codeOf(id);
+-    renderer.drawText(UI_12_FONT_ID, rect.x, y, code ? code : "–", true,
++    renderer.drawText(UI_10_FONT_ID, rect.x, y, code ? code : "–", true,
+                       own ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+-    char values[COLUMNS][16] = {"–", "–", "–", "–"};
++    char values[COLUMNS - 1][16] = {"–", "–", "–", "–"};
+     if (const int place = schedule.rankOf(id); place > 0) {
+       const auto& row = schedule.table()[place - 1];
+       snprintf(values[0], sizeof(values[0]), "%d.", place);
+@@ -652,10 +668,13 @@ void FootballActivity::drawStandings(const Rect& rect) const {
+       snprintf(values[2], sizeof(values[2]), "%d:%d", row.goalsFor, row.goalsAgainst);
+       snprintf(values[3], sizeof(values[3]), "%d-%d-%d", row.won, row.drawn, row.lost);
+     }
+-    for (int i = 0; i < COLUMNS; ++i) {
++    for (int i = 0; i < COLUMNS - 1; ++i) {
+       const int x = columnX(i);
+-      InfoPage::drawCentered(renderer, UI_12_FONT_ID, x + 3, columnX(i + 1) - x - 6, y, values[i], own);
++      InfoPage::drawCentered(renderer, UI_10_FONT_ID, x + 3, columnX(i + 1) - x - 6, y, values[i], own);
+     }
++    const int formX = columnX(COLUMNS - 1);
++    drawForm(id, formX + (rect.x + rect.width - formX - TeamSchedule::FORM_MATCHES * FORM_CELL) / 2,
++             y + (renderer.getLineHeight(UI_10_FONT_ID) - smallH) / 2);
+     y += valueH;
+   }
+ }
+@@ -705,8 +724,8 @@ void FootballActivity::drawTable(const Rect& body) const {
+   const int textH = renderer.getLineHeight(UI_10_FONT_ID);
+   const int right = body.x + body.width;
+   const int nameX = body.x + 24;
+-  enum Column { Played, Goals, Form, Points, COLUMNS };
+-  const char* labels[COLUMNS] = {tr(STR_TEAM_PLAYED), tr(STR_TEAM_GOALS), tr(STR_TEAM_FORM),
++  enum Column { Played, Goals, Difference, Points, COLUMNS };
++  const char* labels[COLUMNS] = {tr(STR_TEAM_PLAYED), tr(STR_TEAM_GOALS), tr(STR_TEAM_DIFFERENCE),
+                                  tr(STR_TEAM_POINTS_SHORT)};
+   const auto cell = [](const TeamSchedule::TableRow& row, const int column, char* text, const size_t size) {
+     switch (column) {
+@@ -716,8 +735,8 @@ void FootballActivity::drawTable(const Rect& body) const {
+       case Goals:
+         snprintf(text, size, "%d:%d", row.goalsFor, row.goalsAgainst);
+         break;
+-      case Form:
+-        text[0] = '\0';  // Drawn letter by letter
++      case Difference:
++        snprintf(text, size, "%+d", row.goalsFor - row.goalsAgainst);
+         break;
+       default:
+         snprintf(text, size, "%d", row.points);
+@@ -725,13 +744,11 @@ void FootballActivity::drawTable(const Rect& body) const {
+     }
+   };
+   // Every column is as wide as its widest entry; the names get all the rest.
+-  constexpr int COLUMN_GAP = 9;
+-  constexpr int FORM_CELL = 11;
++  constexpr int COLUMN_GAP = 11;
+   int edges[COLUMNS];
+   int edge = right;
+   for (int column = COLUMNS - 1; column >= 0; --column) {
+     int width = renderer.getTextWidth(SMALL_FONT_ID, labels[column]);
+-    if (column == Form) width = TeamSchedule::FORM_MATCHES * FORM_CELL;
+     for (const auto& row : table) {
+       char text[16];
+       cell(row, column, text, sizeof(text));
+@@ -779,20 +796,6 @@ void FootballActivity::drawTable(const Rect& body) const {
+                       renderer.truncatedText(nameFont, row.name.c_str(), nameW, style).c_str(), true, style);
+     for (int column = 0; column < COLUMNS; ++column) {
+       const bool points = column == Points;
+-      if (column == Form) {
+-        // Newest on the right, each letter in its own cell so that the rows line up.
+-        const auto form = schedule.formOf(row.teamId);
+-        int x = edges[Form] - static_cast<int>(form.size()) * FORM_CELL;
+-        for (const int outcome : form) {
+-          InfoPage::drawCentered(renderer, SMALL_FONT_ID, x, FORM_CELL, smallY,
+-                                 outcome > 0   ? tr(STR_TEAM_WON)
+-                                 : outcome < 0 ? tr(STR_TEAM_LOST)
+-                                               : tr(STR_TEAM_DRAWN),
+-                                 false);
+-          x += FORM_CELL;
+-        }
+-        continue;
+-      }
+       cell(row, column, text, sizeof(text));
+       InfoPage::drawRight(renderer, points ? UI_10_FONT_ID : SMALL_FONT_ID, edges[column], points ? textY : smallY, text,
+                           own || points);
+@@ -1089,7 +1092,11 @@ void FootballActivity::drawMatch(const Rect& content) const {
+     drawComparison(rows, 1, tr(STR_TEAM_POINTS), home.points, away.points, true);
+     drawComparison(rows, 2, tr(STR_TEAM_GOALS), home.goalsFor, away.goalsFor, true);
+     drawComparison(rows, 3, tr(STR_TEAM_AGAINST), home.goalsAgainst, away.goalsAgainst, true);
+-    y = InfoPage::drawRule(renderer, content, y + 4 * COMPARISON_HEIGHT + InfoPage::SECTION_GAP - 6);
++    y += 4 * COMPARISON_HEIGHT;
++    drawForm(home.teamId, content.x, y);
++    drawForm(away.teamId, content.x + content.width - TeamSchedule::FORM_MATCHES * FORM_CELL, y);
++    InfoPage::drawCentered(renderer, SMALL_FONT_ID, content.x, content.width, y, tr(STR_TEAM_FORM), false);
++    y = InfoPage::drawRule(renderer, content, y + smallH + InfoPage::SECTION_GAP);
+   }
+   bool headed = false;
+   for (const auto& earlier : matches) {
+diff --git a/src/activities/util/FootballActivity.h b/src/activities/util/FootballActivity.h
+index b78ddcdbb..55a880951 100644
+--- a/src/activities/util/FootballActivity.h
++++ b/src/activities/util/FootballActivity.h
+@@ -48,6 +48,7 @@ class FootballActivity final : public Activity {
+   void drawTabs() const;
+   int32_t rankedOpponent() const;
+   int standingsHeight() const;
++  void drawForm(int32_t teamId, int x, int y) const;
+   void drawStandings(const Rect& rect) const;
+   void drawFixtures(const Rect& body) const;
+   void drawList(const Rect& rect) const;
+-- 
+2.43.0
+

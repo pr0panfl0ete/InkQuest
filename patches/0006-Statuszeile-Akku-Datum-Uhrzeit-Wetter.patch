@@ -1,0 +1,31 @@
+From 15d9e0859d2ee9463e23c3e5749c840b2f5aec4d Mon Sep 17 00:00:00 2001
+From: pr0panfl0ete <pr0panfl0ete@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 12:57:11 +0100
+Subject: [PATCH] Statuszeile: Akku, Datum, Uhrzeit, Wetter
+
+---
+ src/components/StatsHomeUi.cpp | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/components/StatsHomeUi.cpp b/src/components/StatsHomeUi.cpp
+index 9481f2892..b3ae16178 100644
+--- a/src/components/StatsHomeUi.cpp
++++ b/src/components/StatsHomeUi.cpp
+@@ -253,12 +253,12 @@ void StatsHomeUi::describeWeather(const freeink::Icon*& icon, char* text, const
+   }
+ }
+ 
+-// Time, date, battery and weather share one line: the outer items end with the
++// Battery, date, time and weather share one line: the outer items end with the
+ // rules below, and the gaps between all of them are equal.
+ void StatsHomeUi::drawStatusRow(UiScreen& screen, const int left, const int right, const int top, const int bottom) {
+   constexpr int WEATHER_ICON = 24;
+   constexpr int ICON_GAP = 4;
+-  enum Item { Time, Date, Battery, Weather, ITEMS };
++  enum Item { Battery, Date, Time, Weather, ITEMS };  // Left to right
+   const auto& metrics = UITheme::getInstance().getMetrics();
+ 
+   char texts[ITEMS][64] = {};
+-- 
+2.43.0
+

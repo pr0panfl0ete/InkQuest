@@ -1,0 +1,44 @@
+From 899cb0c90e413bb43296da09d61b379ed7944163 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 13:44:49 +0100
+Subject: [PATCH] Eingebautes Deutsch hat Vorrang vor alten
+ CrossInk-Sprachpaketen
+
+---
+ lib/I18n/I18n.cpp                 | 6 ++++++
+ lib/I18n/translations/german.yaml | 2 +-
+ 2 files changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/lib/I18n/I18n.cpp b/lib/I18n/I18n.cpp
+index 93da280bb..1e183cbfe 100644
+--- a/lib/I18n/I18n.cpp
++++ b/lib/I18n/I18n.cpp
+@@ -88,6 +88,12 @@ void I18n::begin(const char* preferredCode, uint64_t generation) {
+   begun_ = true;
+   if (!preferredCode || std::strcmp(preferredCode, "EN") == 0) return;
+   selectBuiltin(languageFromCode(preferredCode));
++  // InkQuest: a pack installed by CrossInk lacks InkQuest's own texts and would
++  // show them in English, so a built-in language always wins.
++  if (std::strcmp(active_.code, preferredCode) == 0) {
++    LOG_INF("LANG", "Using built-in %s", active_.code);
++    return;
++  }
+   LOG_INF("LANG", "Built-in fallback %s", active_.code);
+   const uint64_t start = microseconds();
+   if (!flash_.begin()) {
+diff --git a/lib/I18n/translations/german.yaml b/lib/I18n/translations/german.yaml
+index e4c5903ae..255102c7c 100644
+--- a/lib/I18n/translations/german.yaml
++++ b/lib/I18n/translations/german.yaml
+@@ -395,7 +395,7 @@ STR_THEME_LYRA: "Lyra"
+ STR_THEME_ROUNDEDRAFF: "RoundedRaff"
+ STR_THEME_COVER_GRID: "Cover-Raster"
+ STR_THEME_READING_HOME: "Lesestatistik"
+-STR_HOME_THIS_WEEK: "Diese Woche"
++STR_HOME_THIS_WEEK: "Woche"
+ STR_HOME_STREAK: "Serie"
+ STR_HOME_PERCENT_READ: "%d %% gelesen"
+ STR_HOME_TIME_LEFT: "noch %s"
+-- 
+2.43.0
+

@@ -1,0 +1,1971 @@
+From 0f8da3744821c8f188f5fc31b737be1fd6644c62 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 16:05:44 +0100
+Subject: [PATCH] Eintracht: News, volle Vereinsnamen, Stadien, Torverhaeltnis;
+ Deutsch fest eingestellt
+
+---
+ lib/I18n/I18n.cpp                         |  13 +-
+ lib/I18n/translations/english.yaml        |   4 +
+ lib/I18n/translations/german.yaml         |   4 +
+ src/InkQuestProfile.cpp                   |  20 +-
+ src/activities/util/FootballActivity.cpp  | 375 ++++++++++++++++------
+ src/activities/util/FootballActivity.h    |  28 +-
+ src/activities/util/WikipediaActivity.cpp | 144 +--------
+ src/activities/util/WikipediaActivity.h   |  20 +-
+ src/components/CoverGridHomeUi.cpp        |   4 +-
+ src/components/TextPager.cpp              | 139 ++++++++
+ src/components/TextPager.h                |  40 +++
+ src/components/icons/beerIcon.h           |  65 ++++
+ src/components/icons/footballIcon.h       |  65 ----
+ src/network/NewsFeed.cpp                  | 307 ++++++++++++++++++
+ src/network/NewsFeed.h                    |  50 +++
+ src/network/TeamSchedule.cpp              |  57 +++-
+ src/network/TeamSchedule.h                |   8 +-
+ 17 files changed, 996 insertions(+), 347 deletions(-)
+ create mode 100644 src/components/TextPager.cpp
+ create mode 100644 src/components/TextPager.h
+ create mode 100644 src/components/icons/beerIcon.h
+ delete mode 100644 src/components/icons/footballIcon.h
+ create mode 100644 src/network/NewsFeed.cpp
+ create mode 100644 src/network/NewsFeed.h
+
+diff --git a/lib/I18n/I18n.cpp b/lib/I18n/I18n.cpp
+index 1e183cbfe..ee77efaff 100644
+--- a/lib/I18n/I18n.cpp
++++ b/lib/I18n/I18n.cpp
+@@ -88,12 +88,13 @@ void I18n::begin(const char* preferredCode, uint64_t generation) {
+   begun_ = true;
+   if (!preferredCode || std::strcmp(preferredCode, "EN") == 0) return;
+   selectBuiltin(languageFromCode(preferredCode));
+-  // InkQuest: a pack installed by CrossInk lacks InkQuest's own texts and would
+-  // show them in English, so a built-in language always wins.
+-  if (std::strcmp(active_.code, preferredCode) == 0) {
+-    LOG_INF("LANG", "Using built-in %s", active_.code);
+-    return;
+-  }
++  // InkQuest: German and English are complete and built in. A pack installed by
++  // CrossInk lacks InkQuest's own texts and would show them in English, so packs
++  // are never used and every code but English means German.
++  if (std::strcmp(active_.code, preferredCode) != 0) selectBuiltin(Language::DE);
++  LOG_INF("LANG", "Using built-in %s", active_.code);
++  constexpr bool USE_PACKS = false;
++  if (!USE_PACKS) return;
+   LOG_INF("LANG", "Built-in fallback %s", active_.code);
+   const uint64_t start = microseconds();
+   if (!flash_.begin()) {
+diff --git a/lib/I18n/translations/english.yaml b/lib/I18n/translations/english.yaml
+index d08643ae7..d07c1e471 100644
+--- a/lib/I18n/translations/english.yaml
++++ b/lib/I18n/translations/english.yaml
+@@ -538,6 +538,7 @@ STR_TEAM_NEXT: "Next Match"
+ STR_TEAM_RUNNING: "Now Playing"
+ STR_TEAM_MATCHDAY: "Matchday %d"
+ STR_TEAM_HOME_GAME: "Home"
++STR_TEAM_HOME: "Home"
+ STR_TEAM_AWAY_GAME: "Away"
+ STR_TEAM_HOME_SHORT: "H"
+ STR_TEAM_AWAY_SHORT: "A"
+@@ -550,6 +551,9 @@ STR_TEAM_GOALS: "Goals"
+ STR_TEAM_RECORD: "W-D-L"
+ STR_TEAM_SEASON_OVER: "Season Over"
+ STR_TEAM_SOURCE: "Data: OpenLigaDB"
++STR_NEWS: "News"
++STR_NEWS_OLDER: "Load Older Articles"
++STR_NEWS_SOURCE: "Source: SGE4EVER.de"
+ STR_TEAM_FIXTURES: "Fixtures"
+ STR_TEAM_TABLE: "Table"
+ STR_TEAM_CUP: "DFB Cup"
+diff --git a/lib/I18n/translations/german.yaml b/lib/I18n/translations/german.yaml
+index 283192238..9b934e929 100644
+--- a/lib/I18n/translations/german.yaml
++++ b/lib/I18n/translations/german.yaml
+@@ -436,6 +436,7 @@ STR_TEAM_NEXT: "Nächstes Spiel"
+ STR_TEAM_RUNNING: "Läuft gerade"
+ STR_TEAM_MATCHDAY: "%d. Spieltag"
+ STR_TEAM_HOME_GAME: "Heimspiel"
++STR_TEAM_HOME: "Heim"
+ STR_TEAM_AWAY_GAME: "Auswärts"
+ STR_TEAM_HOME_SHORT: "H"
+ STR_TEAM_AWAY_SHORT: "A"
+@@ -448,6 +449,9 @@ STR_TEAM_GOALS: "Tore"
+ STR_TEAM_RECORD: "S-U-N"
+ STR_TEAM_SEASON_OVER: "Saison beendet"
+ STR_TEAM_SOURCE: "Daten: OpenLigaDB"
++STR_NEWS: "News"
++STR_NEWS_OLDER: "Ältere Artikel laden"
++STR_NEWS_SOURCE: "Quelle: SGE4EVER.de"
+ STR_TEAM_FIXTURES: "Spielplan"
+ STR_TEAM_TABLE: "Tabelle"
+ STR_TEAM_CUP: "DFB-Pokal"
+diff --git a/src/InkQuestProfile.cpp b/src/InkQuestProfile.cpp
+index 3f88dcf08..d0309940a 100644
+--- a/src/InkQuestProfile.cpp
++++ b/src/InkQuestProfile.cpp
+@@ -27,25 +27,27 @@ void applyFirstProfile() {
+ 
+ void applyInkQuestProfileOnce() {
+   constexpr char MARKER[] = "/.crosspoint/inkquest_profile";
+-  constexpr char CURRENT = '3';
++  constexpr char CURRENT = '4';
+   std::string applied;
+   if (Storage.exists(MARKER)) Storage.readFileToString("PROF", MARKER, 8, applied);
+   const char previous = applied.empty() ? '0' : applied[0];
+   if (previous >= CURRENT) return;
+ 
+-  // Since 3: the built-in German texts, not a pack installed for another firmware.
++  // Since 3, again since 4: German, whatever an older language pack left behind.
+   snprintf(SETTINGS.languageCode, sizeof(SETTINGS.languageCode), "DE");
+   SETTINGS.languageCacheGeneration = 0;
+-  // Same order as the status row on Home.
+-  SETTINGS.displayStatusBar.slots = {ReaderStatusBarItem::Battery, ReaderStatusBarItem::Date,
+-                                     ReaderStatusBarItem::Clock};
+-  // Since 2: Home needs the daily counters and shows the clock.
+-  SETTINGS.trackReadingStats = 1;
+-  SETTINGS.hideClock = CrossPointSettings::HIDE_CLOCK_NEVER;
++  if (previous < '3') {
++    // Same order as the status row on Home.
++    SETTINGS.displayStatusBar.slots = {ReaderStatusBarItem::Battery, ReaderStatusBarItem::Date,
++                                       ReaderStatusBarItem::Clock};
++    // Since 2: Home needs the daily counters and shows the clock.
++    SETTINGS.trackReadingStats = 1;
++    SETTINGS.hideClock = CrossPointSettings::HIDE_CLOCK_NEVER;
++  }
+   if (previous < '1') applyFirstProfile();
+ 
+   // Without the marker the profile is applied again, so write it only after the settings.
+-  if (!SETTINGS.saveToFile() || !Storage.writeFile(MARKER, "3")) {
++  if (!SETTINGS.saveToFile() || !Storage.writeFile(MARKER, "4")) {
+     LOG_ERR("PROF", "Cannot save InkQuest profile");
+   }
+ }
+diff --git a/src/activities/util/FootballActivity.cpp b/src/activities/util/FootballActivity.cpp
+index d289461f6..036a0fc23 100644
+--- a/src/activities/util/FootballActivity.cpp
++++ b/src/activities/util/FootballActivity.cpp
+@@ -11,20 +11,24 @@
+ #include "components/InfoPage.h"
+ #include "components/TouchHeaderBackButton.h"
+ #include "components/UITheme.h"
+-#include "components/icons/footballIcon.h"
++#include "components/icons/beerIcon.h"
+ #include "components/icons/libraryIcons.h"
+ #include "fontIds.h"
+ 
+ namespace {
+-constexpr char TEAM_NAME[] = "Eintracht Frankfurt";
++constexpr const char* TEAM_NAME = TeamSchedule::TEAM_NAME;
++constexpr char NEWS_NAME[] = "SGE4EVER.de";
++constexpr int TABS = 3;
++constexpr int NEWS_ROW_HEIGHT = 78;
+ // An own picture for the headline, placed on the SD card by the user.
+ constexpr char IMAGE_PATH[] = "/verein.bmp";
+-constexpr int ROW_HEIGHT = 38;
++constexpr int ROW_HEIGHT = 48;
++constexpr int TABLE_ROW_HEIGHT = 36;
+ constexpr int TABS_HEIGHT = 40;
+ constexpr int GOAL_ROW_HEIGHT = 28;
+ constexpr int COMPARISON_HEIGHT = 42;
+ constexpr int BAR_HEIGHT = 5;
+-constexpr int PAST_ROWS = 3;  // Results shown above the next match
++constexpr int PAST_ROWS = 2;  // Results shown above the next match
+ 
+ void civilDate(const int64_t localSeconds, int& year, int& month, int& day) {
+   const int64_t z = localSeconds / 86400 + 719468;
+@@ -89,6 +93,7 @@ void FootballActivity::onEnter() {
+ 
+ void FootballActivity::onExit() {
+   schedule.stop();
++  news.stop();
+   Activity::onExit();
+ }
+ 
+@@ -107,7 +112,7 @@ void FootballActivity::openMatch(const int index) {
+ Rect FootballActivity::tabRect(const int index) const {
+   const Rect header = TouchHeaderBackButton::standardHeaderRect(renderer);
+   const Rect content = InfoPage::contentRect(renderer);
+-  return Rect{content.x + index * content.width / 2, header.y + header.height, content.width / 2, TABS_HEIGHT};
++  return Rect{content.x + index * content.width / TABS, header.y + header.height, content.width / TABS, TABS_HEIGHT};
+ }
+ 
+ Rect FootballActivity::bodyRect() const {
+@@ -131,16 +136,38 @@ void FootballActivity::showNext() {
+   topRow = std::clamp(static_cast<int>(schedule.nextIndex()) - PAST_ROWS, 0, last);
+ }
+ 
++int FootballActivity::newsCount() const {
++  // The last row loads older articles.
++  return static_cast<int>(news.articles().size()) + (news.canLoadOlder() ? 1 : 0);
++}
++
++int FootballActivity::newsRows() const {
++  return std::max(1, (bodyRect().height - InfoPage::FOOTER_HEIGHT) / NEWS_ROW_HEIGHT);
++}
++
++Rect FootballActivity::newsRow(const int position) const {
++  const Rect body = bodyRect();
++  return Rect{body.x, body.y - InfoPage::SECTION_GAP / 2 + position * NEWS_ROW_HEIGHT, body.width, NEWS_ROW_HEIGHT};
++}
++
+ void FootballActivity::scrollPage(const int direction) {
+   if (view == View::Match) {
+     openMatchBy(direction);
+     return;
+   }
+-  if (view != View::Fixtures) return;
+-  const int last = std::max(0, static_cast<int>(schedule.matches().size()) - visibleRows());
+-  const int target = std::clamp(topRow + direction * visibleRows(), 0, last);
+-  if (target == topRow) return;
+-  topRow = target;
++  if (view == View::Article) {
++    RenderLock lock(*this);
++    if (direction > 0 ? pager.next() : pager.previous()) requestUpdate();
++    return;
++  }
++  if (view == View::Table) return;
++  const bool isNews = view == View::News;
++  const int rows = isNews ? newsRows() : visibleRows();
++  const int count = isNews ? newsCount() : static_cast<int>(schedule.matches().size());
++  int& first = isNews ? topArticle : topRow;
++  const int target = std::clamp(first + direction * rows, 0, std::max(0, count - rows));
++  if (target == first) return;
++  first = target;
+   requestUpdate();
+ }
+ 
+@@ -151,23 +178,48 @@ void FootballActivity::openMatchBy(const int direction) {
+   requestUpdate();
+ }
+ 
++void FootballActivity::openArticle(const int index) {
++  const auto& articles = news.articles();
++  if (index == static_cast<int>(articles.size()) && news.canLoadOlder()) {
++    loadNews(true);
++    return;
++  }
++  if (index < 0 || index >= static_cast<int>(articles.size())) return;
++  const auto& article = articles[index];
++  char date[32];
++  char time[12];
++  formatDate(article.published, true, date, sizeof(date));
++  formatTime(article.published, time, sizeof(time));
++  std::string text = "== " + article.title + " ==\n" + date + " · " + time;
++  if (!article.author.empty()) text += " · " + article.author;
++  text += "\n" + article.text + tr(STR_NEWS_SOURCE) + "\n";
++  {
++    RenderLock lock(*this);
++    pager.open(std::move(text), InfoPage::contentRect(renderer).y);
++    view = View::Article;
++  }
++  requestUpdate();
++}
++
++void FootballActivity::loadNews(const bool older) {
++  if (news.busy()) return;
++  newsPending = true;
++  olderPending = older;
++  requestUpdate();
++}
++
+ void FootballActivity::refresh(const bool requestedByUser) {
+   if (schedule.start(requestedByUser) || schedule.problem() != TeamSchedule::Problem::None) requestUpdate();
+ }
+ 
+-void FootballActivity::loop() {
+-  if (checkPending) {
+-    checkPending = false;
+-    refresh(false);
+-  }
+-  int x = 0;
+-  int y = 0;
+-  if (schedule.busy() && !mappedInput.wasScreenTouchDown(x, y) && schedule.poll()) {
++// Matches and news take turns: both use the same radio and each request blocks for a moment.
++void FootballActivity::pollNetwork() {
++  if (schedule.busy()) {
++    if (!schedule.poll()) return;
+     {
+       RenderLock lock(*this);  // The lists must not be painted while they are replaced
+       const auto& before = schedule.matches();
+-      const int32_t openedId =
+-          openedMatch < static_cast<int>(before.size()) ? before[openedMatch].id : 0;
++      const int32_t openedId = openedMatch < static_cast<int>(before.size()) ? before[openedMatch].id : 0;
+       schedule.finishRefresh();
+       const auto& after = schedule.matches();
+       const auto same =
+@@ -180,25 +232,86 @@ void FootballActivity::loop() {
+       showNext();
+     }
+     requestUpdate();
++    return;
++  }
++  if (newsPending) {
++    newsPending = false;
++    news.start(olderPending);
++    requestUpdate();
++    return;
++  }
++  if (news.busy() && news.poll()) {
++    {
++      RenderLock lock(*this);
++      news.finishLoading();
++      topArticle = olderPending ? std::clamp(topArticle, 0, std::max(0, newsCount() - newsRows())) : 0;
++    }
++    requestUpdate();
++  }
++}
++
++void FootballActivity::handleTap(const int x, const int y) {
++  if (view == View::Match) return;
++  if (view == View::Article) {
++    if (y >= InfoPage::contentRect(renderer).y) scrollPage(x < renderer.getScreenWidth() / 3 ? -1 : 1);
++    return;
++  }
++  const Rect tab = tabRect(0);
++  if (y >= tab.y && y < tab.y + tab.height) {
++    const auto next = static_cast<View>(std::clamp((x - tab.x) / tab.width, 0, TABS - 1));
++    if (next == View::News && news.isOld()) loadNews(false);
++    show(next);
++    return;
+   }
++  const Rect body = bodyRect();
++  if (view == View::News) {
++    const int row = (y - newsRow(0).y) / NEWS_ROW_HEIGHT;
++    if (y >= newsRow(0).y && row < newsRows()) openArticle(topArticle + row);
++    return;
++  }
++  if (view != View::Fixtures || schedule.matches().empty()) return;
++  const Rect list = listRect();
++  const int row = (y - list.y) / ROW_HEIGHT;
++  if (y >= list.y && row < visibleRows()) {
++    openMatch(topRow + row);
++  } else if (y >= body.y && y < body.y + InfoPage::HEADLINE_HEIGHT) {
++    openMatch(static_cast<int>(schedule.nextIndex()));
++  } else if (y > body.y + InfoPage::HEADLINE_HEIGHT && y < list.y) {
++    show(View::Table);
++  }
++}
++
++void FootballActivity::loop() {
++  if (checkPending) {
++    checkPending = false;
++    refresh(false);
++  }
++  int x = 0;
++  int y = 0;
++  if (!mappedInput.wasScreenTouchDown(x, y)) pollNetwork();
+ 
+   const Rect header = TouchHeaderBackButton::standardHeaderRect(renderer);
+   if (TouchHeaderBackButton::wasTapped(mappedInput, header) ||
+       mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+     if (view == View::Match) {
+       show(View::Fixtures);
++    } else if (view == View::Article) {
++      RenderLock lock(*this);
++      pager.clear();
++      show(View::News);
+     } else {
+       finish();
+     }
+     return;
+   }
++  const bool isTab = view == View::Fixtures || view == View::Table || view == View::News;
+   const Rect action = TouchHeaderBackButton::trailingTouchRect(header);
+-  if (view != View::Match && mappedInput.wasTapInRect(action.x, action.y, action.width, action.height)) {
+-    refresh(true);
+-    return;
+-  }
+-  if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+-    if (view != View::Match) show(view == View::Fixtures ? View::Table : View::Fixtures);
++  if (isTab && mappedInput.wasTapInRect(action.x, action.y, action.width, action.height)) {
++    if (view == View::News) {
++      loadNews(false);
++    } else {
++      refresh(true);
++    }
+     return;
+   }
+ 
+@@ -208,23 +321,7 @@ void FootballActivity::loop() {
+   } else if (swipe == MappedInputManager::SwipeDir::Down || swipe == MappedInputManager::SwipeDir::Right) {
+     scrollPage(-1);
+   } else if (mappedInput.wasScreenTapped(x, y)) {
+-    if (view == View::Match || schedule.matches().empty()) return;
+-    const Rect tab = tabRect(1);
+-    if (y >= tab.y && y < tab.y + tab.height) {
+-      show(x < tab.x ? View::Fixtures : View::Table);
+-      return;
+-    }
+-    if (view != View::Fixtures) return;
+-    const Rect body = bodyRect();
+-    const Rect list = listRect();
+-    const int row = (y - list.y) / ROW_HEIGHT;
+-    if (y >= list.y && row < visibleRows()) {
+-      openMatch(topRow + row);
+-    } else if (y >= body.y && y < body.y + InfoPage::HEADLINE_HEIGHT) {
+-      openMatch(static_cast<int>(schedule.nextIndex()));
+-    } else if (y > body.y + InfoPage::HEADLINE_HEIGHT && y < list.y) {
+-      show(View::Table);
+-    }
++    handleTap(x, y);
+   } else if (mappedInput.wasReleased(MappedInputManager::Button::Down) ||
+              mappedInput.wasReleased(MappedInputManager::Button::Right)) {
+     scrollPage(1);
+@@ -235,6 +332,19 @@ void FootballActivity::loop() {
+ }
+ 
+ const char* FootballActivity::statusText() const {
++  if (view == View::News) {
++    if (news.busy() || newsPending) return tr(STR_INFO_REFRESHING);
++    switch (news.problem()) {
++      case NewsFeed::Problem::NoNetwork:
++        return tr(STR_WEATHER_NO_NETWORK);
++      case NewsFeed::Problem::NoConnection:
++        return tr(STR_WEATHER_NO_CONNECTION);
++      case NewsFeed::Problem::NoData:
++        return tr(STR_WEATHER_NO_DATA);
++      case NewsFeed::Problem::None:
++        return "";
++    }
++  }
+   if (schedule.busy()) return tr(STR_INFO_REFRESHING);
+   switch (schedule.problem()) {
+     case TeamSchedule::Problem::NoNetwork:
+@@ -260,75 +370,122 @@ std::string FootballActivity::matchTitle(const Match& match) const {
+ }
+ 
+ void FootballActivity::drawTabs() const {
+-  const char* labels[] = {tr(STR_TEAM_FIXTURES), tr(STR_TEAM_TABLE)};
+-  for (int i = 0; i < 2; ++i) {
++  const char* labels[TABS] = {tr(STR_TEAM_FIXTURES), tr(STR_TEAM_TABLE), tr(STR_NEWS)};
++  for (int i = 0; i < TABS; ++i) {
+     const Rect tab = tabRect(i);
+-    const bool active = (view == View::Table) == (i == 1);
++    const bool active = static_cast<int>(view) == i;
+     InfoPage::drawCentered(renderer, UI_10_FONT_ID, tab.x, tab.width,
+                            tab.y + (tab.height - renderer.getLineHeight(UI_10_FONT_ID)) / 2, labels[i], active);
+     if (active) renderer.fillRect(tab.x, tab.y + tab.height - 3, tab.width, 3);
+   }
+-  const Rect tab = tabRect(0);
+-  renderer.drawLine(tab.x, tab.y + tab.height, tab.x + 2 * tab.width - 1, tab.y + tab.height);
++  const Rect content = InfoPage::contentRect(renderer);
++  const int y = tabRect(0).y + TABS_HEIGHT;
++  renderer.drawLine(content.x, y, content.x + content.width - 1, y);
+ }
+ 
+-// One row per match: matchday, date, opponent, venue, and the result or kick-off.
++// Two lines per match: matchday, opponent and result, below them date, venue and stadium.
+ void FootballActivity::drawList(const Rect& rect) const {
+   const auto& matches = schedule.matches();
+   const int next = static_cast<int>(schedule.nextIndex());
+   const int smallH = renderer.getLineHeight(SMALL_FONT_ID);
+   const int textH = renderer.getLineHeight(UI_10_FONT_ID);
+   const int right = rect.x + rect.width;
+-  const int dateX = rect.x + rect.width * 7 / 100;
+-  const int opponentX = rect.x + rect.width * 31 / 100;
+-  const int venueX = rect.x + rect.width * 73 / 100;
++  const int nameX = rect.x + 34;
+   const int scoreRight = right - 24;
+   const int rows = std::min(visibleRows(), static_cast<int>(matches.size()) - topRow);
+ 
+   for (int i = 0; i < rows; ++i) {
+     const auto& match = matches[topRow + i];
+     const int top = rect.y + i * ROW_HEIGHT;
+-    const int textY = top + (ROW_HEIGHT - textH) / 2;
+-    const int smallY = top + (ROW_HEIGHT - smallH) / 2;
++    const int textY = top + (ROW_HEIGHT - textH - smallH) / 2;
++    const int smallY = textY + textH;
++    const int scoreY = top + (ROW_HEIGHT - textH) / 2;
+     const bool isNext = topRow + i == next;
+     const auto style = isNext ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
+     if (i > 0) InfoPage::drawDottedRow(renderer, rect.x, top, rect.width);
+-
+     if (isNext) renderer.fillRect(rect.x - 10, top + 8, 4, ROW_HEIGHT - 16);
+ 
+-    char text[24];
++    char text[32];
+     if (match.competition == Competition::League) {
+       snprintf(text, sizeof(text), "%u", match.matchday);
+     } else {
+       snprintf(text, sizeof(text), "%s",
+                match.competition == Competition::Cup ? tr(STR_TEAM_CUP_SHORT) : tr(STR_TEAM_EUROPE_SHORT));
+     }
+-    renderer.drawText(SMALL_FONT_ID, rect.x, smallY, text, true, style);
+-    renderer.drawText(SMALL_FONT_ID, dateX, smallY, I18N.get(InfoPage::weekdayLabel(match.start)), true, style);
++    renderer.drawText(SMALL_FONT_ID, rect.x, top + (ROW_HEIGHT - smallH) / 2, text, true, style);
++
++    const int nameW = scoreRight - 66 - nameX;
++    renderer.drawText(UI_10_FONT_ID, nameX, textY,
++                      renderer.truncatedText(UI_10_FONT_ID, match.opponent.c_str(), nameW, style).c_str(), true, style);
++    const char* weekday = I18N.get(InfoPage::weekdayLabel(match.start));
+     formatDate(match.start, false, text, sizeof(text));
+-    InfoPage::drawRight(renderer, SMALL_FONT_ID, opponentX - 14, smallY, text, isNext);
+-    renderer.drawText(
+-        UI_10_FONT_ID, opponentX, textY,
+-        renderer.truncatedText(UI_10_FONT_ID, match.opponent.c_str(), venueX - opponentX - 8, style).c_str(), true,
+-        style);
+-    renderer.drawText(SMALL_FONT_ID, venueX, smallY, match.home ? tr(STR_TEAM_HOME_SHORT) : tr(STR_TEAM_AWAY_SHORT),
+-                      true, style);
++    std::string detail = std::string(weekday) + " " + text + " · " +
++                         (match.home ? tr(STR_TEAM_HOME) : tr(STR_TEAM_AWAY_GAME));
++    if (const char* stadium = TeamSchedule::stadiumOf(match)) detail += std::string(" · ") + stadium;
++    renderer.drawText(SMALL_FONT_ID, nameX, smallY,
++                      renderer.truncatedText(SMALL_FONT_ID, detail.c_str(), nameW + 10).c_str());
++
+     if (match.finished && match.goalsHome >= 0) {
+       snprintf(text, sizeof(text), "%d:%d", match.goalsHome, match.goalsAway);
+-      InfoPage::drawRight(renderer, UI_10_FONT_ID, scoreRight, textY, text, true);
++      InfoPage::drawRight(renderer, UI_10_FONT_ID, scoreRight, scoreY, text, true);
+       const int margin = marginOf(match);
+-      InfoPage::drawRight(renderer, SMALL_FONT_ID, right, smallY,
++      InfoPage::drawRight(renderer, SMALL_FONT_ID, right, scoreY + (textH - smallH) / 2,
+                           margin > 0   ? tr(STR_TEAM_WON)
+                           : margin < 0 ? tr(STR_TEAM_LOST)
+                                        : tr(STR_TEAM_DRAWN),
+                           false);
+     } else if (topRow + i < next) {
+-      InfoPage::drawRight(renderer, UI_10_FONT_ID, scoreRight, textY, "–:–", false);
++      InfoPage::drawRight(renderer, UI_10_FONT_ID, scoreRight, scoreY, "–:–", false);
+     } else {
+       formatTime(match.start, text, sizeof(text));
+-      InfoPage::drawRight(renderer, UI_10_FONT_ID, right, textY, text, isNext);
++      InfoPage::drawRight(renderer, UI_10_FONT_ID, right, scoreY, text, isNext);
++    }
++  }
++}
++
++void FootballActivity::drawNews(const Rect& body) const {
++  const auto& articles = news.articles();
++  if (articles.empty()) {
++    InfoPage::drawMessage(renderer, statusText());
++    return;
++  }
++  const int smallH = renderer.getLineHeight(SMALL_FONT_ID);
++  const int textH = renderer.getLineHeight(UI_10_FONT_ID);
++  const int rows = std::min(newsRows(), newsCount() - topArticle);
++  for (int i = 0; i < rows; ++i) {
++    const Rect row = newsRow(i);
++    if (i > 0) InfoPage::drawDottedRow(renderer, row.x, row.y, row.width);
++    const int index = topArticle + i;
++    if (index == static_cast<int>(articles.size())) {
++      InfoPage::drawCentered(renderer, UI_10_FONT_ID, row.x, row.width, row.y + (row.height - textH) / 2,
++                             tr(STR_NEWS_OLDER), true);
++      continue;
++    }
++    const auto& article = articles[index];
++    const auto lines = renderer.wrappedText(UI_10_FONT_ID, article.title.c_str(), row.width, 2, EpdFontFamily::BOLD);
++    int y = row.y + (row.height - static_cast<int>(lines.size()) * textH - smallH - 2) / 2;
++    for (const auto& line : lines) {
++      renderer.drawText(UI_10_FONT_ID, row.x, y, line.c_str(), true, EpdFontFamily::BOLD);
++      y += textH;
+     }
++    char date[32];
++    char time[12];
++    formatDate(article.published, true, date, sizeof(date));
++    formatTime(article.published, time, sizeof(time));
++    std::string detail = std::string(date) + " · " + time;
++    if (!article.author.empty()) detail += " · " + article.author;
++    renderer.drawText(SMALL_FONT_ID, row.x, y + 2,
++                      renderer.truncatedText(SMALL_FONT_ID, detail.c_str(), row.width).c_str());
++  }
++  char range[32];
++  const char* status = statusText();
++  if (!status[0]) {
++    const int last = std::min(topArticle + rows, static_cast<int>(articles.size()));
++    snprintf(range, sizeof(range), "%d–%d / %d", std::min(topArticle + 1, last), last,
++             static_cast<int>(articles.size()));
++    status = range;
+   }
++  InfoPage::drawFooter(renderer, body, NEWS_NAME, status);
+ }
+ 
+ void FootballActivity::drawFixtures(const Rect& body) const {
+@@ -338,19 +495,20 @@ void FootballActivity::drawFixtures(const Rect& body) const {
+   if (next < matches.size()) {
+     const auto& match = matches[next];
+     const int64_t now = TeamSchedule::localNow();
+-    char detail[64];
++    char detail[96];
+     char date[32];
+     char time[12];
+     const std::string label =
+         std::string(now != 0 && match.start <= now ? tr(STR_TEAM_RUNNING) : tr(STR_TEAM_NEXT)) + " · " +
+         matchTitle(match);
+-    formatDate(match.start, true, date, sizeof(date));
++    formatDate(match.start, false, date, sizeof(date));
+     formatTime(match.start, time, sizeof(time));
+-    snprintf(detail, sizeof(detail), "%s · %s · %s", date, time,
+-             match.home ? tr(STR_TEAM_HOME_GAME) : tr(STR_TEAM_AWAY_GAME));
+-    InfoPage::drawHeadline(renderer, body, y, icon_football_80, label.c_str(), match.opponentFull, detail, IMAGE_PATH);
++    const char* stadium = TeamSchedule::stadiumOf(match);
++    snprintf(detail, sizeof(detail), "%s %s · %s · %s", I18N.get(InfoPage::weekdayLabel(match.start)), date, time,
++             stadium ? stadium : match.home ? tr(STR_TEAM_HOME_GAME) : tr(STR_TEAM_AWAY_GAME));
++    InfoPage::drawHeadline(renderer, body, y, icon_beer_80, label.c_str(), match.opponent, detail, IMAGE_PATH);
+   } else {
+-    InfoPage::drawHeadline(renderer, body, y, icon_football_80, TEAM_NAME, tr(STR_TEAM_SEASON_OVER), "", IMAGE_PATH);
++    InfoPage::drawHeadline(renderer, body, y, icon_beer_80, TEAM_NAME, tr(STR_TEAM_SEASON_OVER), "", IMAGE_PATH);
+   }
+   y = InfoPage::drawRule(renderer, body, y + InfoPage::HEADLINE_HEIGHT + InfoPage::SECTION_GAP);
+ 
+@@ -387,11 +545,10 @@ void FootballActivity::drawTable(const Rect& body) const {
+   const int smallH = renderer.getLineHeight(SMALL_FONT_ID);
+   const int textH = renderer.getLineHeight(UI_10_FONT_ID);
+   const int right = body.x + body.width;
+-  const int nameX = body.x + body.width * 8 / 100;
+-  enum Column { Played, Record, Difference, Points, COLUMNS };
+-  const int edges[COLUMNS] = {body.x + body.width * 55 / 100, body.x + body.width * 74 / 100,
+-                              body.x + body.width * 88 / 100, right};
+-  const char* labels[COLUMNS] = {tr(STR_TEAM_PLAYED), tr(STR_TEAM_RECORD), tr(STR_TEAM_DIFFERENCE),
++  const int nameX = body.x + 26;
++  enum Column { Played, Goals, Difference, Points, COLUMNS };
++  const int edges[COLUMNS] = {right - 148, right - 82, right - 38, right};
++  const char* labels[COLUMNS] = {tr(STR_TEAM_PLAYED), tr(STR_TEAM_GOALS), tr(STR_TEAM_DIFFERENCE),
+                                  tr(STR_TEAM_POINTS_SHORT)};
+   const int headY = body.y - 4;
+   for (int i = 0; i < COLUMNS; ++i) InfoPage::drawRight(renderer, SMALL_FONT_ID, edges[i], headY, labels[i], false);
+@@ -399,7 +556,7 @@ void FootballActivity::drawTable(const Rect& body) const {
+   const int top = headY + smallH + 4;
+   const int bottom = body.y + body.height - InfoPage::FOOTER_HEIGHT;
+   const int count = static_cast<int>(table.size());
+-  const int rowH = std::min(ROW_HEIGHT, (bottom - top) / std::max(1, count));
++  const int rowH = std::min(TABLE_ROW_HEIGHT, (bottom - top) / std::max(1, count));
+   for (int i = 0; i < count; ++i) {
+     const auto& row = table[i];
+     const bool own = row.teamId == TeamSchedule::TEAM_ID;
+@@ -412,13 +569,15 @@ void FootballActivity::drawTable(const Rect& body) const {
+     char text[16];
+     snprintf(text, sizeof(text), "%d", i + 1);
+     renderer.drawText(SMALL_FONT_ID, body.x, smallY, text, true, style);
+-    const int nameW = edges[Played] - nameX - 30;
+-    renderer.drawText(UI_10_FONT_ID, nameX, textY,
+-                      renderer.truncatedText(UI_10_FONT_ID, row.name.c_str(), nameW, style).c_str(), true, style);
++    const int nameW = edges[Played] - nameX - 24;
++    const bool fits = renderer.getTextWidth(UI_10_FONT_ID, row.name.c_str(), style) <= nameW;
++    const int nameFont = fits ? UI_10_FONT_ID : SMALL_FONT_ID;
++    renderer.drawText(nameFont, nameX, fits ? textY : smallY,
++                      renderer.truncatedText(nameFont, row.name.c_str(), nameW, style).c_str(), true, style);
+     snprintf(text, sizeof(text), "%d", row.played);
+     InfoPage::drawRight(renderer, SMALL_FONT_ID, edges[Played], smallY, text, own);
+-    snprintf(text, sizeof(text), "%d-%d-%d", row.won, row.drawn, row.lost);
+-    InfoPage::drawRight(renderer, SMALL_FONT_ID, edges[Record], smallY, text, own);
++    snprintf(text, sizeof(text), "%d:%d", row.goalsFor, row.goalsAgainst);
++    InfoPage::drawRight(renderer, SMALL_FONT_ID, edges[Goals], smallY, text, own);
+     snprintf(text, sizeof(text), "%+d", row.goalsFor - row.goalsAgainst);
+     InfoPage::drawRight(renderer, SMALL_FONT_ID, edges[Difference], smallY, text, own);
+     snprintf(text, sizeof(text), "%d", row.points);
+@@ -487,17 +646,29 @@ void FootballActivity::drawMatch(const Rect& content) const {
+   const int bottom = content.y + content.height - InfoPage::FOOTER_HEIGHT;
+ 
+   // Team names on two lines beside the score.
+-  constexpr int SCORE_WIDTH = 110;
++  constexpr int SCORE_WIDTH = 64;
+   const int teamW = (content.width - SCORE_WIDTH) / 2;
+   int y = content.y;
+   for (int side = 0; side < 2; ++side) {
+     const bool own = match.home == (side == 0);
+     const int x = side == 0 ? content.x : content.x + content.width - teamW;
+-    const auto lines = renderer.wrappedText(UI_12_FONT_ID, own ? TEAM_NAME : match.opponentFull.c_str(), teamW, 2,
+-                                            EpdFontFamily::BOLD);
++    const std::string name = own ? TEAM_NAME : match.opponent;
++    // "Mönchengladbach" does not fit beside the score in the larger type.
++    const auto fits = [&](const int candidate) {
++      for (size_t from = 0; from < name.size();) {
++        const size_t end = std::min(name.find(' ', from), name.size());
++        if (renderer.getTextWidth(candidate, name.substr(from, end - from).c_str(), EpdFontFamily::BOLD) > teamW) {
++          return false;
++        }
++        from = end + 1;
++      }
++      return true;
++    };
++    const int font = fits(UI_12_FONT_ID) ? UI_12_FONT_ID : fits(UI_10_FONT_ID) ? UI_10_FONT_ID : SMALL_FONT_ID;
++    const auto lines = renderer.wrappedText(font, name.c_str(), teamW, 2, EpdFontFamily::BOLD);
+     int lineY = y + (2 - static_cast<int>(lines.size())) * titleH / 2;
+     for (const auto& line : lines) {
+-      InfoPage::drawCentered(renderer, UI_12_FONT_ID, x, teamW, lineY, line.c_str(), true);
++      InfoPage::drawCentered(renderer, font, x, teamW, lineY, line.c_str(), true);
+       lineY += titleH;
+     }
+   }
+@@ -524,6 +695,10 @@ void FootballActivity::drawMatch(const Rect& content) const {
+   if (match.decision == TeamSchedule::Decision::ExtraTime) detail += std::string(" · ") + tr(STR_TEAM_EXTRA_TIME);
+   if (match.decision == TeamSchedule::Decision::Penalties) detail += std::string(" · ") + tr(STR_TEAM_PENALTIES);
+   InfoPage::drawCentered(renderer, SMALL_FONT_ID, content.x, content.width, y, detail.c_str(), false);
++  if (const char* stadium = TeamSchedule::stadiumOf(match)) {
++    y += smallH + 2;
++    InfoPage::drawCentered(renderer, SMALL_FONT_ID, content.x, content.width, y, stadium, false);
++  }
+   y = InfoPage::drawRule(renderer, content, y + smallH + InfoPage::SECTION_GAP);
+ 
+   if (played) {
+@@ -598,17 +773,23 @@ void FootballActivity::render(RenderLock&&) {
+     renderer.displayBuffer();
+     return;
+   }
++  if (view == View::Article) {
++    TouchHeaderBackButton::draw(renderer, header, NEWS_NAME, false);
++    pager.draw();
++    renderer.displayBuffer();
++    return;
++  }
+   TouchHeaderBackButton::draw(renderer, header, TEAM_NAME, false, TouchHeaderBackButton::TRAILING_ACTION_RESERVE);
+   TouchHeaderBackButton::drawTrailingIcon(renderer, header, icon_refresh_cw_32);
+-  if (matches.empty()) {
++  drawTabs();
++  if (view == View::News) {
++    drawNews(bodyRect());
++  } else if (matches.empty()) {
+     InfoPage::drawMessage(renderer, statusText());
++  } else if (view == View::Table) {
++    drawTable(bodyRect());
+   } else {
+-    drawTabs();
+-    if (view == View::Table) {
+-      drawTable(bodyRect());
+-    } else {
+-      drawFixtures(bodyRect());
+-    }
++    drawFixtures(bodyRect());
+   }
+   renderer.displayBuffer();
+ }
+diff --git a/src/activities/util/FootballActivity.h b/src/activities/util/FootballActivity.h
+index cdea953d3..a791d94bf 100644
+--- a/src/activities/util/FootballActivity.h
++++ b/src/activities/util/FootballActivity.h
+@@ -4,40 +4,51 @@
+ 
+ #include "activities/Activity.h"
+ #include "components/themes/BaseTheme.h"
++#include "components/TextPager.h"
++#include "network/NewsFeed.h"
+ #include "network/TeamSchedule.h"
+ 
+-// Season of Eintracht Frankfurt: next match and all fixtures, the league
+-// table, and a page per match. Shows the saved reading at once and refreshes
+-// it when it is old.
++// Everything about Eintracht Frankfurt: next match and all fixtures, the league
++// table, a page per match, and the articles of sge4ever.de. Matches come from
++// the saved reading at once and are refreshed when it is old; news are loaded
++// when their tab is opened.
+ class FootballActivity final : public Activity {
+  public:
+   FootballActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
+-      : Activity("Football", renderer, mappedInput) {}
++      : Activity("Football", renderer, mappedInput), pager(renderer) {}
+ 
+   void onEnter() override;
+   void onExit() override;
+   void loop() override;
+   void render(RenderLock&&) override;
+-  bool preventAutoSleep() override { return schedule.busy(); }
++  bool preventAutoSleep() override { return schedule.busy() || news.busy(); }
+ 
+  private:
+-  enum class View : uint8_t { Fixtures, Table, Match };
++  enum class View : uint8_t { Fixtures, Table, News, Match, Article };  // The first three are tabs
+ 
+   void refresh(bool requestedByUser);
+   void show(View next);
+   void openMatch(int index);
+   void openMatchBy(int direction);
++  void openArticle(int index);
++  void loadNews(bool older);
++  void pollNetwork();
++  void handleTap(int x, int y);
+   Rect tabRect(int index) const;
+   Rect bodyRect() const;
+   Rect listRect() const;
+   int visibleRows() const;
+   void showNext();
+   void scrollPage(int direction);
++  int newsRows() const;
++  Rect newsRow(int position) const;
++  int newsCount() const;
+ 
+   void drawTabs() const;
+   void drawFixtures(const Rect& body) const;
+   void drawList(const Rect& rect) const;
+   void drawTable(const Rect& body) const;
++  void drawNews(const Rect& body) const;
+   void drawMatch(const Rect& content) const;
+   int drawGoals(const TeamSchedule::Match& match, const Rect& rect) const;
+   void drawComparison(const Rect& rect, int row, const char* label, int left, int right, bool bar) const;
+@@ -48,5 +59,10 @@ class FootballActivity final : public Activity {
+   View view = View::Fixtures;
+   int topRow = 0;
+   int openedMatch = 0;
++  NewsFeed news;
++  TextPager pager;
++  int topArticle = 0;
++  bool newsPending = false;
++  bool olderPending = false;
+   bool checkPending = true;
+ };
+diff --git a/src/activities/util/WikipediaActivity.cpp b/src/activities/util/WikipediaActivity.cpp
+index ffdd91394..c35487b90 100644
+--- a/src/activities/util/WikipediaActivity.cpp
++++ b/src/activities/util/WikipediaActivity.cpp
+@@ -15,7 +15,6 @@
+ #include "MappedInputManager.h"
+ #include "activities/network/WifiSelectionActivity.h"
+ #include "components/TouchHeaderBackButton.h"
+-#include "components/UIScale.h"
+ #include "components/UITheme.h"
+ #include "components/icons/listIcons.h"
+ #include "fontIds.h"
+@@ -28,7 +27,6 @@ constexpr size_t MAX_SEARCH_BYTES = 32 * 1024;
+ constexpr size_t MAX_ARTICLE_BYTES = 384 * 1024;
+ constexpr int SIDE_MARGIN = 20;
+ constexpr int HIT_HEIGHT = 76;
+-constexpr int FOOTER_HEIGHT = 34;
+ 
+ std::string apiUrl(const std::string& query) {
+   const char* language = std::strcmp(I18N.getCode(), "EN") == 0 ? "en" : "de";
+@@ -135,22 +133,6 @@ std::string extractText(const std::string& json) {
+   return out;
+ }
+ 
+-// 2 for "== Title ==", 3 for "=== Title ===", 0 for ordinary text.
+-int headingLevel(const std::string& line) {
+-  size_t level = 0;
+-  while (level < line.size() && line[level] == '=') ++level;
+-  if (level < 2 || line.size() < level * 2 + 1 || line.compare(line.size() - level, level, std::string(level, '='))) {
+-    return 0;
+-  }
+-  return static_cast<int>(level);
+-}
+-
+-std::string headingText(const std::string& line, const int level) {
+-  std::string text = line.substr(level, line.size() - 2 * level);
+-  const size_t first = text.find_first_not_of(' ');
+-  return first == std::string::npos ? "" : text.substr(first, text.find_last_not_of(' ') - first + 1);
+-}
+-
+ // Lists of references and links say nothing without the web page around them.
+ bool isAppendix(const std::string& title) {
+   static constexpr const char* TITLES[] = {"Einzelnachweise", "Weblinks",       "Literatur",   "Siehe auch", "Anmerkungen",
+@@ -214,8 +196,8 @@ std::string cleanArticle(const char* raw) {
+     const size_t first = line.find_first_not_of(" \t\r");
+     if (first == std::string::npos) continue;
+     line = line.substr(first, line.find_last_not_of(" \t\r") - first + 1);
+-    const int level = headingLevel(line);
+-    if (level == 2) skipping = isAppendix(headingText(line, level));
++    const int level = TextPager::headingLevel(line);
++    if (level == 2) skipping = isAppendix(TextPager::headingText(line, level));
+     if (skipping) continue;
+     if (level == 0) {
+       removeFormulas(line);
+@@ -230,10 +212,6 @@ std::string cleanArticle(const char* raw) {
+   return out;
+ }
+ 
+-size_t utf8Length(const char lead) {
+-  const auto c = static_cast<unsigned char>(lead);
+-  return c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+-}
+ }  // namespace
+ 
+ void WikipediaActivity::onEnter() {
+@@ -360,98 +338,15 @@ void WikipediaActivity::loadArticle() {
+   text += '\n';
+   {
+     RenderLock lock(*this);
+-    article = std::move(text);
+-    pageStarts.clear();
++    pager.open(std::move(text), contentTop());
+     state = State::Article;
+-    showPage(0);
+   }
+   requestUpdate();
+ }
+ 
+-size_t WikipediaActivity::layoutPage(const size_t start) {
+-  lines.clear();
+-  const int font = uiScaleSpec().bodyFontId;
+-  const int lineHeight = renderer.getLineHeight(font);
+-  const int width = renderer.getScreenWidth() - 2 * SIDE_MARGIN;
+-  const int bottom = renderer.getScreenHeight() - FOOTER_HEIGHT;
+-  const int spaceWidth = renderer.getSpaceWidth(font);
+-  int y = contentTop();
+-  size_t position = start;
+-
+-  while (position < article.size()) {
+-    const size_t paragraphEnd = std::min(article.find('\n', position), article.size());
+-    const bool atStart = position == 0 || article[position - 1] == '\n';
+-    const int level = atStart ? headingLevel(article.substr(position, paragraphEnd - position)) : 0;
+-    if (level > 0) {
+-      const std::string title = headingText(article.substr(position, paragraphEnd - position), level);
+-      const auto wrapped = renderer.wrappedText(font, title.c_str(), width, 3, EpdFontFamily::BOLD);
+-      const int gap = lines.empty() ? 0 : lineHeight / 2;
+-      // A heading stays with at least two lines of its text.
+-      if (!lines.empty() && y + gap + static_cast<int>(wrapped.size() + 2) * lineHeight > bottom) return position;
+-      y += gap;
+-      for (const auto& line : wrapped) {
+-        lines.push_back({line, true, y});
+-        y += lineHeight;
+-      }
+-      position = paragraphEnd + 1;
+-      continue;
+-    }
+-
+-    while (position < paragraphEnd) {
+-      if (y + lineHeight > bottom) return position;
+-      std::string line;
+-      int lineWidth = 0;
+-      while (position < paragraphEnd) {
+-        const size_t wordEnd = std::min(article.find(' ', position), paragraphEnd);
+-        std::string word = article.substr(position, wordEnd - position);
+-        int wordWidth = renderer.getTextWidth(font, word.c_str());
+-        const int needed = line.empty() ? wordWidth : lineWidth + spaceWidth + wordWidth;
+-        if (needed > width) {
+-          if (!line.empty()) break;
+-          // A single word wider than the page: cut it where it still fits.
+-          size_t length = 0;
+-          while (length < word.size()) {
+-            const size_t next = length + utf8Length(word[length]);
+-            if (length > 0 && renderer.getTextWidth(font, word.substr(0, next).c_str()) > width) break;
+-            length = std::min(next, word.size());
+-          }
+-          line = word.substr(0, length);
+-          position += length;
+-          break;
+-        }
+-        if (!line.empty()) line += ' ';
+-        line += word;
+-        lineWidth = needed;
+-        position = std::min(wordEnd + 1, paragraphEnd);
+-        if (wordEnd == paragraphEnd) position = paragraphEnd;
+-      }
+-      lines.push_back({std::move(line), false, y});
+-      y += lineHeight;
+-    }
+-    position = paragraphEnd + 1;
+-    y += lineHeight / 3;
+-  }
+-  return article.size();
+-}
+-
+-void WikipediaActivity::showPage(const size_t start) {
+-  pageStarts.push_back(start);
+-  nextStart = layoutPage(start);
+-}
+-
+-void WikipediaActivity::nextPage() {
+-  if (nextStart >= article.size()) return;
++void WikipediaActivity::turnPage(const bool forward) {
+   RenderLock lock(*this);
+-  showPage(nextStart);
+-  requestUpdate();
+-}
+-
+-void WikipediaActivity::previousPage() {
+-  if (pageStarts.size() < 2) return;
+-  RenderLock lock(*this);
+-  pageStarts.pop_back();
+-  nextStart = layoutPage(pageStarts.back());
+-  requestUpdate();
++  if (forward ? pager.next() : pager.previous()) requestUpdate();
+ }
+ 
+ void WikipediaActivity::openHit(const int index) {
+@@ -464,9 +359,7 @@ void WikipediaActivity::back() {
+   if (state == State::Article || (state == State::Message && !hits.empty())) {
+     RenderLock lock(*this);
+     state = State::Results;
+-    article.clear();
+-    article.shrink_to_fit();
+-    lines.clear();
++    pager.clear();
+     requestUpdate();
+     return;
+   }
+@@ -527,18 +420,18 @@ void WikipediaActivity::loop() {
+ 
+   const auto swipe = mappedInput.wasSwipe();
+   if (swipe == MappedInputManager::SwipeDir::Left || swipe == MappedInputManager::SwipeDir::Up) {
+-    nextPage();
++    turnPage(true);
+   } else if (swipe == MappedInputManager::SwipeDir::Right || swipe == MappedInputManager::SwipeDir::Down) {
+-    previousPage();
++    turnPage(false);
+   } else if (tapped && y > contentTop()) {
+     if (x < renderer.getScreenWidth() / 3) {
+-      previousPage();
++      turnPage(false);
+     } else {
+-      nextPage();
++      turnPage(true);
+     }
+   } else {
+-    buttonNavigator.onNext([this] { nextPage(); });
+-    buttonNavigator.onPrevious([this] { previousPage(); });
++    buttonNavigator.onNext([this] { turnPage(true); });
++    buttonNavigator.onPrevious([this] { turnPage(false); });
+   }
+ }
+ 
+@@ -593,18 +486,9 @@ void WikipediaActivity::render(RenderLock&&) {
+         if (!mappedInput.hasTouch() && i == selected) renderer.fillRect(row.x - 10, row.y + 8, 4, row.height - 16);
+       }
+       break;
+-    case State::Article: {
+-      const int font = uiScaleSpec().bodyFontId;
+-      for (const auto& line : lines) {
+-        renderer.drawText(font, SIDE_MARGIN, line.y, line.text.c_str(), true,
+-                          line.heading ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+-      }
+-      const int percent = article.empty() ? 0 : static_cast<int>(nextStart * 100 / article.size());
+-      char text[24];
+-      snprintf(text, sizeof(text), "%u · %d%%", static_cast<unsigned>(pageStarts.size()), percent);
+-      renderer.drawCenteredText(SMALL_FONT_ID, renderer.getScreenHeight() - FOOTER_HEIGHT + 10, text);
++    case State::Article:
++      pager.draw();
+       break;
+-    }
+     case State::Input:
+       break;
+   }
+diff --git a/src/activities/util/WikipediaActivity.h b/src/activities/util/WikipediaActivity.h
+index 04c5eaa16..8a7b9682b 100644
+--- a/src/activities/util/WikipediaActivity.h
++++ b/src/activities/util/WikipediaActivity.h
+@@ -7,6 +7,7 @@
+ #include <vector>
+ 
+ #include "activities/Activity.h"
++#include "components/TextPager.h"
+ #include "components/TouchHeaderBackButton.h"
+ #include "util/ButtonNavigator.h"
+ 
+@@ -15,7 +16,7 @@
+ class WikipediaActivity final : public Activity {
+  public:
+   WikipediaActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
+-      : Activity("Wikipedia", renderer, mappedInput) {}
++      : Activity("Wikipedia", renderer, mappedInput), pager(renderer) {}
+ 
+   void onEnter() override;
+   void onExit() override;
+@@ -30,12 +31,6 @@ class WikipediaActivity final : public Activity {
+     std::string description;
+     int64_t pageId = 0;
+   };
+-  struct Line {
+-    std::string text;
+-    bool heading = false;
+-    int y = 0;
+-  };
+-
+   static constexpr int MAX_HITS = 8;
+ 
+   void askForTerm();
+@@ -48,11 +43,7 @@ class WikipediaActivity final : public Activity {
+   void back();
+   void openHit(int index);
+ 
+-  // Lays out one page from a byte offset in the article; returns where the next one starts.
+-  size_t layoutPage(size_t start);
+-  void showPage(size_t start);
+-  void nextPage();
+-  void previousPage();
++  void turnPage(bool forward);
+ 
+   Rect headerRect() const;
+   Rect hitRect(int index) const;
+@@ -66,9 +57,6 @@ class WikipediaActivity final : public Activity {
+   int selected = 0;
+   StrId messageId = StrId::STR_WIKI_FAILED;
+ 
+-  std::string article;
+-  std::vector<size_t> pageStarts;  // Pages shown so far; the last one is on screen
+-  size_t nextStart = 0;
+-  std::vector<Line> lines;
++  TextPager pager;
+   ButtonNavigator buttonNavigator;
+ };
+diff --git a/src/components/CoverGridHomeUi.cpp b/src/components/CoverGridHomeUi.cpp
+index 1c03ed855..b0deea4bd 100644
+--- a/src/components/CoverGridHomeUi.cpp
++++ b/src/components/CoverGridHomeUi.cpp
+@@ -13,7 +13,7 @@
+ #include "MappedInputManager.h"
+ #include "TouchRegistry.h"
+ #include "UITheme.h"
+-#include "components/icons/footballIcon.h"
++#include "components/icons/beerIcon.h"
+ #include "components/icons/listIcons.h"
+ #include "components/icons/readingStatsIcons.h"
+ 
+@@ -39,7 +39,7 @@ void drawTabIcon(const GfxRenderer& renderer, const HomeTab tab, const int x, co
+     case HomeTab::Search:
+       return drawLucideIcon(renderer, icon_search_32, x, y);
+     case HomeTab::Football:
+-      return drawLucideIcon(renderer, icon_football_32, x, y);
++      return drawLucideIcon(renderer, icon_beer_32, x, y);
+     case HomeTab::Settings:
+       return drawLucideIcon(renderer, icon_lyra_settings_32, x, y);
+   }
+diff --git a/src/components/TextPager.cpp b/src/components/TextPager.cpp
+new file mode 100644
+index 000000000..6056e5623
+--- /dev/null
++++ b/src/components/TextPager.cpp
+@@ -0,0 +1,139 @@
++#include "TextPager.h"
++
++#include <algorithm>
++#include <cstdio>
++
++#include "UIScale.h"
++#include "fontIds.h"
++
++namespace {
++constexpr int SIDE_MARGIN = 20;
++constexpr int FOOTER_HEIGHT = 34;
++
++size_t utf8Length(const char lead) {
++  const auto c = static_cast<unsigned char>(lead);
++  return c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
++}
++}  // namespace
++
++// 2 for "== Title ==", 3 for "=== Title ===", 0 for ordinary text.
++int TextPager::headingLevel(const std::string& line) {
++  size_t level = 0;
++  while (level < line.size() && line[level] == '=') ++level;
++  if (level < 2 || line.size() < level * 2 + 1 || line.compare(line.size() - level, level, std::string(level, '='))) {
++    return 0;
++  }
++  return static_cast<int>(level);
++}
++
++std::string TextPager::headingText(const std::string& line, const int level) {
++  std::string text = line.substr(level, line.size() - 2 * level);
++  const size_t first = text.find_first_not_of(' ');
++  return first == std::string::npos ? "" : text.substr(first, text.find_last_not_of(' ') - first + 1);
++}
++
++size_t TextPager::layoutPage(const size_t start) {
++  lines.clear();
++  const int font = uiScaleSpec().bodyFontId;
++  const int lineHeight = renderer.getLineHeight(font);
++  const int width = renderer.getScreenWidth() - 2 * SIDE_MARGIN;
++  const int bottom = renderer.getScreenHeight() - FOOTER_HEIGHT;
++  const int spaceWidth = renderer.getSpaceWidth(font);
++  int y = top;
++  size_t position = start;
++
++  while (position < text.size()) {
++    const size_t paragraphEnd = std::min(text.find('\n', position), text.size());
++    const bool atStart = position == 0 || text[position - 1] == '\n';
++    const int level = atStart ? headingLevel(text.substr(position, paragraphEnd - position)) : 0;
++    if (level > 0) {
++      const std::string title = headingText(text.substr(position, paragraphEnd - position), level);
++      const auto wrapped = renderer.wrappedText(font, title.c_str(), width, 3, EpdFontFamily::BOLD);
++      const int gap = lines.empty() ? 0 : lineHeight / 2;
++      // A heading stays with at least two lines of its text.
++      if (!lines.empty() && y + gap + static_cast<int>(wrapped.size() + 2) * lineHeight > bottom) return position;
++      y += gap;
++      for (const auto& line : wrapped) {
++        lines.push_back({line, true, y});
++        y += lineHeight;
++      }
++      position = paragraphEnd + 1;
++      continue;
++    }
++
++    while (position < paragraphEnd) {
++      if (y + lineHeight > bottom) return position;
++      std::string line;
++      int lineWidth = 0;
++      while (position < paragraphEnd) {
++        const size_t wordEnd = std::min(text.find(' ', position), paragraphEnd);
++        std::string word = text.substr(position, wordEnd - position);
++        int wordWidth = renderer.getTextWidth(font, word.c_str());
++        const int needed = line.empty() ? wordWidth : lineWidth + spaceWidth + wordWidth;
++        if (needed > width) {
++          if (!line.empty()) break;
++          // A single word wider than the page: cut it where it still fits.
++          size_t length = 0;
++          while (length < word.size()) {
++            const size_t next = length + utf8Length(word[length]);
++            if (length > 0 && renderer.getTextWidth(font, word.substr(0, next).c_str()) > width) break;
++            length = std::min(next, word.size());
++          }
++          line = word.substr(0, length);
++          position += length;
++          break;
++        }
++        if (!line.empty()) line += ' ';
++        line += word;
++        lineWidth = needed;
++        position = std::min(wordEnd + 1, paragraphEnd);
++        if (wordEnd == paragraphEnd) position = paragraphEnd;
++      }
++      lines.push_back({std::move(line), false, y});
++      y += lineHeight;
++    }
++    position = paragraphEnd + 1;
++    y += lineHeight / 3;
++  }
++  return text.size();
++}
++
++void TextPager::open(std::string value, const int contentTop) {
++  text = std::move(value);
++  top = contentTop;
++  pageStarts.assign(1, 0);
++  nextStart = layoutPage(0);
++}
++
++void TextPager::clear() {
++  text.clear();
++  text.shrink_to_fit();
++  lines.clear();
++  pageStarts.clear();
++}
++
++bool TextPager::next() {
++  if (nextStart >= text.size()) return false;
++  pageStarts.push_back(nextStart);
++  nextStart = layoutPage(nextStart);
++  return true;
++}
++
++bool TextPager::previous() {
++  if (pageStarts.size() < 2) return false;
++  pageStarts.pop_back();
++  nextStart = layoutPage(pageStarts.back());
++  return true;
++}
++
++void TextPager::draw() const {
++  const int font = uiScaleSpec().bodyFontId;
++  for (const auto& line : lines) {
++    renderer.drawText(font, SIDE_MARGIN, line.y, line.text.c_str(), true,
++                      line.heading ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
++  }
++  const int percent = text.empty() ? 0 : static_cast<int>(nextStart * 100 / text.size());
++  char position[24];
++  snprintf(position, sizeof(position), "%u · %d%%", static_cast<unsigned>(pageStarts.size()), percent);
++  renderer.drawCenteredText(SMALL_FONT_ID, renderer.getScreenHeight() - FOOTER_HEIGHT + 10, position);
++}
+diff --git a/src/components/TextPager.h b/src/components/TextPager.h
+new file mode 100644
+index 000000000..3a3f2ffee
+--- /dev/null
++++ b/src/components/TextPager.h
+@@ -0,0 +1,40 @@
++#pragma once
++
++#include <GfxRenderer.h>
++
++#include <string>
++#include <vector>
++
++// Shows plain text page by page. One line is one paragraph; "== Title ==" is a heading.
++class TextPager {
++ public:
++  explicit TextPager(GfxRenderer& renderer) : renderer(renderer) {}
++
++  void open(std::string value, int contentTop);
++  void clear();
++  // False at the end and the beginning of the text.
++  bool next();
++  bool previous();
++  void draw() const;
++
++  // 2 for "== Title ==", 3 for "=== Title ===", 0 for ordinary text.
++  static int headingLevel(const std::string& line);
++  static std::string headingText(const std::string& line, int level);
++
++ private:
++  struct Line {
++    std::string text;
++    bool heading = false;
++    int y = 0;
++  };
++
++  // Lays out one page from a byte offset; returns where the next one starts.
++  size_t layoutPage(size_t start);
++
++  GfxRenderer& renderer;
++  std::string text;
++  std::vector<size_t> pageStarts;  // Pages shown so far; the last one is on screen
++  size_t nextStart = 0;
++  std::vector<Line> lines;
++  int top = 0;
++};
+diff --git a/src/components/icons/beerIcon.h b/src/components/icons/beerIcon.h
+new file mode 100644
+index 000000000..43d827acf
+--- /dev/null
++++ b/src/components/icons/beerIcon.h
+@@ -0,0 +1,65 @@
++#pragma once
++
++#include <Icon.h>
++#include <cstdint>
++
++// A beer mug for the Eintracht pages; 0 bits are ink.
++inline constexpr uint8_t icon_beer_32_bits[] = {
++    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x87, 0xFF, 0xFF, 0xFE, 0x00, 0x1F, 0xFF, 0xFE, 0x70, 0x0F, 0xFF, 0xF0, 0xFF,
++    0xC3, 0xFF, 0xE0, 0xFF, 0xE0, 0xFF, 0xC7, 0xFF, 0xE0, 0xFF, 0xCF, 0xFF, 0xFE, 0x7F, 0x8F, 0xFF, 0xFE, 0x7F,
++    0xCF, 0xFF, 0xFE, 0x7F, 0xC7, 0x40, 0x1C, 0x7F, 0xE0, 0x40, 0x00, 0x7F, 0xF0, 0x4F, 0xC0, 0x3F, 0xF2, 0x4F,
++    0xF9, 0x1F, 0xF2, 0x4F, 0xF9, 0xCF, 0xF2, 0x0F, 0xF9, 0xCF, 0xF3, 0x19, 0x99, 0xE7, 0xF3, 0xF9, 0x99, 0xE7,
++    0xF3, 0xF9, 0x99, 0xE7, 0xF3, 0xB9, 0x99, 0xE7, 0xF3, 0x99, 0x99, 0xE7, 0xF3, 0x99, 0x99, 0xCF, 0xF3, 0x99,
++    0x99, 0xCF, 0xF3, 0x99, 0x99, 0x8F, 0xF3, 0x99, 0x98, 0x1F, 0xF3, 0xFF, 0xF8, 0x7F, 0xF3, 0xFF, 0xF9, 0xFF,
++    0xF3, 0xFF, 0xF9, 0xFF, 0xF0, 0x00, 0x03, 0xFF, 0xF8, 0x00, 0x03, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF,
++};
++inline constexpr freeink::Icon icon_beer_32 = {32, 32, 16, icon_beer_32_bits};
++inline constexpr uint8_t icon_beer_80_bits[] = {
++    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xF8, 0x00,
++    0x30, 0x07, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xE0, 0x00, 0x00, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++    0xC0, 0x7C, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xC1, 0xFF, 0x03, 0xE0, 0x7F, 0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF, 0x87, 0xFF, 0x8F, 0xF8, 0x3F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0xFF, 0xDF, 0xFC, 0x1F, 0xFF,
++    0xFF, 0xFF, 0xFF, 0xE0, 0x0F, 0xFF, 0xFF, 0xFE, 0x1F, 0xFF, 0xFF, 0xFF, 0xFF, 0x80, 0x1F, 0xFF, 0xFF, 0xFF,
++    0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x1F, 0xFF, 0xFF, 0xFF, 0x00, 0x7F, 0xFF, 0xFF, 0xFE, 0x07, 0xDF, 0xFF,
++    0xFF, 0xFF, 0x80, 0x3F, 0xFF, 0xFF, 0xFC, 0x1F, 0xFF, 0xFF, 0xFF, 0xFF, 0x98, 0x1F, 0xFF, 0xFF, 0xFC, 0x3F,
++    0xFF, 0xFF, 0xFF, 0xFF, 0xFE, 0x0F, 0xFF, 0xFF, 0xF8, 0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x87, 0xFF, 0xFF,
++    0xF8, 0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x87, 0xFF, 0xFF, 0xF8, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xC3,
++    0xFF, 0xFF, 0xF8, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xC3, 0xFF, 0xFF, 0xF8, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++    0xFF, 0xC3, 0xFF, 0xFF, 0xF8, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xC3, 0xFF, 0xFF, 0xF8, 0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF, 0xC3, 0xFF, 0xFF, 0xF8, 0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xC3, 0xFF, 0xFF, 0xF8, 0x7F,
++    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x87, 0xFF, 0xFF, 0xFC, 0x3F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x87, 0xFF, 0xFF,
++    0xFE, 0x0F, 0xE3, 0xC0, 0x00, 0x00, 0xFE, 0x0F, 0xFF, 0xFF, 0xFE, 0x03, 0x83, 0xC0, 0x00, 0x00, 0x18, 0x1F,
++    0xFF, 0xFF, 0xFF, 0x00, 0x03, 0xC0, 0x00, 0x00, 0x00, 0x07, 0xFF, 0xFF, 0xFF, 0xC0, 0x03, 0xC0, 0x00, 0x00,
++    0x00, 0x01, 0xFF, 0xFF, 0xFF, 0xC0, 0x03, 0xC3, 0xFF, 0xFF, 0x00, 0x00, 0x7F, 0xFF, 0xFF, 0xC3, 0xC3, 0xC3,
++    0xFF, 0xFF, 0xF8, 0x00, 0x3F, 0xFF, 0xFF, 0xC3, 0xC3, 0xC3, 0xFF, 0xFF, 0xF8, 0xFC, 0x1F, 0xFF, 0xFF, 0xC3,
++    0xC3, 0xC3, 0xFF, 0xFF, 0xF8, 0x7E, 0x0F, 0xFF, 0xFF, 0xC3, 0xC3, 0xC3, 0xFF, 0xFF, 0xF8, 0x7F, 0x07, 0xFF,
++    0xFF, 0xC3, 0xC3, 0xC3, 0xFF, 0xFF, 0xF8, 0x7F, 0x87, 0xFF, 0xFF, 0xC3, 0xC3, 0xC3, 0xFF, 0xFF, 0xF8, 0x7F,
++    0xC3, 0xFF, 0xFF, 0xC3, 0xE0, 0x07, 0xFF, 0xFF, 0xF8, 0x7F, 0xC3, 0xFF, 0xFF, 0xC3, 0xE0, 0x07, 0x8F, 0xE3,
++    0xF8, 0x7F, 0xE3, 0xFF, 0xFF, 0xC3, 0xF0, 0x0F, 0x8F, 0xE3, 0xF8, 0x7F, 0xE3, 0xFF, 0xFF, 0xC3, 0xFC, 0x3F,
++    0x8F, 0xE3, 0xF8, 0x7F, 0xE1, 0xFF, 0xFF, 0xC3, 0xFF, 0xFF, 0x8F, 0xE3, 0xF8, 0x7F, 0xE1, 0xFF, 0xFF, 0xC3,
++    0xFF, 0xFF, 0x8F, 0xE3, 0xF8, 0x7F, 0xE1, 0xFF, 0xFF, 0xC3, 0xFF, 0xFF, 0x8F, 0xE3, 0xF8, 0x7F, 0xE1, 0xFF,
++    0xFF, 0xC3, 0xFF, 0xFF, 0x8F, 0xE3, 0xF8, 0x7F, 0xE1, 0xFF, 0xFF, 0xC3, 0xFF, 0xFF, 0x8F, 0xE3, 0xF8, 0x7F,
++    0xE1, 0xFF, 0xFF, 0xC3, 0xFF, 0xFF, 0x8F, 0xE3, 0xF8, 0x7F, 0xE1, 0xFF, 0xFF, 0xC3, 0xFF, 0xFF, 0x8F, 0xE3,
++    0xF8, 0x7F, 0xE1, 0xFF, 0xFF, 0xC3, 0xFE, 0x7F, 0x8F, 0xE3, 0xF8, 0x7F, 0xE1, 0xFF, 0xFF, 0xC3, 0xFC, 0x3F,
++    0x8F, 0xE3, 0xF8, 0x7F, 0xE1, 0xFF, 0xFF, 0xC3, 0xFC, 0x3F, 0x8F, 0xE3, 0xF8, 0x7F, 0xE1, 0xFF, 0xFF, 0xC3,
++    0xFC, 0x3F, 0x8F, 0xE3, 0xF8, 0x7F, 0xE3, 0xFF, 0xFF, 0xC3, 0xFC, 0x3F, 0x8F, 0xE3, 0xF8, 0x7F, 0xE3, 0xFF,
++    0xFF, 0xC3, 0xFC, 0x3F, 0x8F, 0xE3, 0xF8, 0x7F, 0xC3, 0xFF, 0xFF, 0xC3, 0xFC, 0x3F, 0x8F, 0xE3, 0xF8, 0x7F,
++    0xC3, 0xFF, 0xFF, 0xC3, 0xFC, 0x3F, 0x8F, 0xE3, 0xF8, 0x7F, 0x87, 0xFF, 0xFF, 0xC3, 0xFC, 0x3F, 0x8F, 0xE3,
++    0xF8, 0x7F, 0x87, 0xFF, 0xFF, 0xC3, 0xFC, 0x3F, 0x8F, 0xE3, 0xF8, 0x7E, 0x0F, 0xFF, 0xFF, 0xC3, 0xFC, 0x3F,
++    0x8F, 0xE3, 0xF8, 0xFC, 0x1F, 0xFF, 0xFF, 0xC3, 0xFC, 0x3F, 0x8F, 0xE3, 0xF8, 0x00, 0x3F, 0xFF, 0xFF, 0xC3,
++    0xFC, 0x3F, 0x8F, 0xE3, 0xF8, 0x00, 0x7F, 0xFF, 0xFF, 0xC3, 0xFE, 0x7F, 0x8F, 0xE3, 0xF8, 0x00, 0xFF, 0xFF,
++    0xFF, 0xC3, 0xFF, 0xFF, 0xFF, 0xFF, 0xF8, 0x07, 0xFF, 0xFF, 0xFF, 0xC3, 0xFF, 0xFF, 0xFF, 0xFF, 0xF8, 0xFF,
++    0xFF, 0xFF, 0xFF, 0xC3, 0xFF, 0xFF, 0xFF, 0xFF, 0xF8, 0x7F, 0xFF, 0xFF, 0xFF, 0xC3, 0xFF, 0xFF, 0xFF, 0xFF,
++    0xF8, 0x7F, 0xFF, 0xFF, 0xFF, 0xC3, 0xFF, 0xFF, 0xFF, 0xFF, 0xF8, 0xFF, 0xFF, 0xFF, 0xFF, 0xC3, 0xFF, 0xFF,
++    0xFF, 0xFF, 0xF8, 0xFF, 0xFF, 0xFF, 0xFF, 0xE1, 0xFF, 0xFF, 0xFF, 0xFF, 0xF0, 0xFF, 0xFF, 0xFF, 0xFF, 0xE0,
++    0xFF, 0xFF, 0xFF, 0xFF, 0xE0, 0xFF, 0xFF, 0xFF, 0xFF, 0xF0, 0x00, 0x00, 0x00, 0x00, 0x01, 0xFF, 0xFF, 0xFF,
++    0xFF, 0xF8, 0x00, 0x00, 0x00, 0x00, 0x03, 0xFF, 0xFF, 0xFF, 0xFF, 0xFC, 0x00, 0x00, 0x00, 0x00, 0x07, 0xFF,
++    0xFF, 0xFF, 0xFF, 0xFF, 0x80, 0x00, 0x00, 0x00, 0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++};
++inline constexpr freeink::Icon icon_beer_80 = {80, 80, 40, icon_beer_80_bits};
+diff --git a/src/components/icons/footballIcon.h b/src/components/icons/footballIcon.h
+deleted file mode 100644
+index 8cc4efe04..000000000
+--- a/src/components/icons/footballIcon.h
++++ /dev/null
+@@ -1,65 +0,0 @@
+-#pragma once
+-
+-#include <Icon.h>
+-#include <cstdint>
+-
+-// A plain football for the fixtures page; 0 bits are ink.
+-inline constexpr uint8_t icon_football_32_bits[] = {
+-    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xF8, 0x1F, 0xFF, 0xFF, 0xC0, 0x03, 0xFF, 0xFF, 0x00, 0x00, 0xFF, 0xFE, 0x00,
+-    0x00, 0x7F, 0xFC, 0x00, 0x00, 0x3F, 0xF8, 0x1E, 0x78, 0x1F, 0xF0, 0x7E, 0x7E, 0x0F, 0xE0, 0xFE, 0x7F, 0x07,
+-    0xE1, 0xFE, 0x7F, 0x87, 0xC1, 0xFE, 0x7F, 0x83, 0xC1, 0xFE, 0x7F, 0x83, 0xC0, 0xFC, 0x3F, 0x03, 0x80, 0x18,
+-    0x18, 0x01, 0x83, 0x80, 0x01, 0xC1, 0x87, 0xE0, 0x07, 0xE1, 0x87, 0xF0, 0x0F, 0xE1, 0x87, 0xF0, 0x0F, 0xE1,
+-    0x83, 0xF8, 0x1F, 0xC1, 0xC3, 0xF0, 0x0F, 0xC3, 0xC3, 0xF3, 0xCF, 0xC3, 0xC1, 0xE7, 0xE7, 0x83, 0xE1, 0xCF,
+-    0xF3, 0x87, 0xE0, 0x0F, 0xF0, 0x07, 0xF0, 0x1F, 0xF8, 0x0F, 0xF8, 0x0F, 0xF0, 0x1F, 0xFC, 0x07, 0xE0, 0x3F,
+-    0xFE, 0x00, 0x00, 0x7F, 0xFF, 0x00, 0x00, 0xFF, 0xFF, 0xC0, 0x03, 0xFF, 0xFF, 0xF8, 0x1F, 0xFF, 0xFF, 0xFF,
+-    0xFF, 0xFF,
+-};
+-inline constexpr freeink::Icon icon_football_32 = {32, 32, 16, icon_football_32_bits};
+-inline constexpr uint8_t icon_football_80_bits[] = {
+-    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+-    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+-    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x80, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xF8,
+-    0x00, 0x00, 0x1F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xE0, 0x00, 0x00, 0x07, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+-    0xFF, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFC, 0x00, 0x00, 0x00, 0x00, 0x3F, 0xFF, 0xFF,
+-    0xFF, 0xFF, 0xF8, 0x00, 0x00, 0x00, 0x00, 0x1F, 0xFF, 0xFF, 0xFF, 0xFF, 0xE0, 0x30, 0x00, 0x00, 0x0C, 0x07,
+-    0xFF, 0xFF, 0xFF, 0xFF, 0xC0, 0xE0, 0x00, 0x00, 0x07, 0x03, 0xFF, 0xFF, 0xFF, 0xFF, 0x83, 0xC0, 0x00, 0x00,
+-    0x03, 0xC1, 0xFF, 0xFF, 0xFF, 0xFF, 0x07, 0x84, 0x00, 0x00, 0x21, 0xE0, 0xFF, 0xFF, 0xFF, 0xFC, 0x1E, 0x0F,
+-    0xC0, 0x03, 0xF0, 0x78, 0x3F, 0xFF, 0xFF, 0xFC, 0x3C, 0x1F, 0xFC, 0x3F, 0xF8, 0x3C, 0x3F, 0xFF, 0xFF, 0xF8,
+-    0x78, 0x7F, 0xFE, 0x7F, 0xFE, 0x1E, 0x1F, 0xFF, 0xFF, 0xF0, 0xE0, 0xFF, 0xFE, 0x7F, 0xFF, 0x07, 0x0F, 0xFF,
+-    0xFF, 0xE1, 0xC1, 0xFF, 0xFE, 0x7F, 0xFF, 0x83, 0x87, 0xFF, 0xFF, 0xC0, 0x07, 0xFF, 0xFE, 0x7F, 0xFF, 0xE0,
+-    0x03, 0xFF, 0xFF, 0xC0, 0x0F, 0xFF, 0xFE, 0x7F, 0xFF, 0xF0, 0x03, 0xFF, 0xFF, 0x80, 0x3F, 0xFF, 0xFE, 0x7F,
+-    0xFF, 0xFC, 0x01, 0xFF, 0xFF, 0x00, 0x3F, 0xFF, 0xFE, 0x7F, 0xFF, 0xFC, 0x00, 0xFF, 0xFF, 0x00, 0x3F, 0xFF,
+-    0xFE, 0x7F, 0xFF, 0xFC, 0x00, 0xFF, 0xFE, 0x00, 0x3F, 0xFF, 0xFE, 0x7F, 0xFF, 0xFC, 0x00, 0x7F, 0xFE, 0x00,
+-    0x3F, 0xFF, 0xFE, 0x7F, 0xFF, 0xFC, 0x00, 0x7F, 0xFE, 0x00, 0x3F, 0xFF, 0xFE, 0x7F, 0xFF, 0xFC, 0x00, 0x7F,
+-    0xFC, 0x00, 0x3F, 0xFF, 0xFE, 0x7F, 0xFF, 0xFC, 0x00, 0x3F, 0xFC, 0x00, 0x3F, 0xFF, 0xFE, 0x7F, 0xFF, 0xFC,
+-    0x00, 0x3F, 0xF8, 0x00, 0x7F, 0xFF, 0xFC, 0x1F, 0xFF, 0xFE, 0x00, 0x1F, 0xF8, 0x00, 0x7F, 0xFF, 0xF0, 0x0F,
+-    0xFF, 0xFE, 0x00, 0x1F, 0xF8, 0x00, 0x3F, 0xFF, 0xE0, 0x07, 0xFF, 0xFC, 0x00, 0x1F, 0xF8, 0x00, 0x07, 0xFF,
+-    0x80, 0x01, 0xFF, 0xE0, 0x00, 0x1F, 0xF0, 0x00, 0x00, 0x7F, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x0F, 0xF0, 0x00,
+-    0xE0, 0x0E, 0x00, 0x00, 0x78, 0x03, 0x00, 0x0F, 0xF0, 0x01, 0xFC, 0x00, 0x00, 0x00, 0x00, 0x3F, 0x80, 0x0F,
+-    0xF0, 0x01, 0xFF, 0x80, 0x00, 0x00, 0x01, 0xFF, 0x80, 0x0F, 0xF0, 0x03, 0xFF, 0xF0, 0x00, 0x00, 0x0F, 0xFF,
+-    0xC0, 0x0F, 0xF0, 0x07, 0xFF, 0xF8, 0x00, 0x00, 0x1F, 0xFF, 0xE0, 0x0F, 0xF0, 0x07, 0xFF, 0xF8, 0x00, 0x00,
+-    0x1F, 0xFF, 0xE0, 0x0F, 0xF0, 0x0F, 0xFF, 0xFC, 0x00, 0x00, 0x3F, 0xFF, 0xF0, 0x0F, 0xF0, 0x0F, 0xFF, 0xFC,
+-    0x00, 0x00, 0x3F, 0xFF, 0xF0, 0x0F, 0xF0, 0x0F, 0xFF, 0xFC, 0x00, 0x00, 0x3F, 0xFF, 0xF0, 0x0F, 0xF1, 0x8F,
+-    0xFF, 0xFE, 0x00, 0x00, 0x7F, 0xFF, 0xF1, 0x8F, 0xF0, 0x8F, 0xFF, 0xFE, 0x00, 0x00, 0x7F, 0xFF, 0xF1, 0x0F,
+-    0xF0, 0xC7, 0xFF, 0xFE, 0x00, 0x00, 0x7F, 0xFF, 0xE3, 0x0F, 0xF0, 0xC7, 0xFF, 0xFF, 0x00, 0x00, 0xFF, 0xFF,
+-    0xE3, 0x0F, 0xF8, 0xC7, 0xFF, 0xFF, 0x00, 0x00, 0xFF, 0xFF, 0xE3, 0x1F, 0xF8, 0xE3, 0xFF, 0xFF, 0x00, 0x00,
+-    0xFF, 0xFF, 0xC7, 0x1F, 0xF8, 0x63, 0xFF, 0xFE, 0x00, 0x00, 0x7F, 0xFF, 0xC6, 0x1F, 0xF8, 0x63, 0xFF, 0xFE,
+-    0x3F, 0xFC, 0x7F, 0xFF, 0xC6, 0x1F, 0xFC, 0x71, 0xFF, 0xFC, 0x7F, 0xFE, 0x3F, 0xFF, 0x8E, 0x3F, 0xFC, 0x31,
+-    0xFF, 0xF8, 0x7F, 0xFE, 0x1F, 0xFF, 0x8C, 0x3F, 0xFE, 0x31, 0xFF, 0xF0, 0xFF, 0xFF, 0x0F, 0xFF, 0x8C, 0x7F,
+-    0xFE, 0x18, 0xFF, 0xF1, 0xFF, 0xFF, 0x8F, 0xFF, 0x18, 0x7F, 0xFE, 0x18, 0xFF, 0xE3, 0xFF, 0xFF, 0xC7, 0xFF,
+-    0x18, 0x7F, 0xFF, 0x08, 0x1F, 0xC3, 0xFF, 0xFF, 0xC3, 0xF8, 0x10, 0xFF, 0xFF, 0x00, 0x07, 0xC7, 0xFF, 0xFF,
+-    0xE1, 0xE0, 0x00, 0xFF, 0xFF, 0x80, 0x00, 0x8F, 0xFF, 0xFF, 0xF1, 0x00, 0x01, 0xFF, 0xFF, 0xC0, 0x00, 0x0F,
+-    0xFF, 0xFF, 0xF0, 0x00, 0x03, 0xFF, 0xFF, 0xC0, 0x00, 0x1F, 0xFF, 0xFF, 0xF8, 0x00, 0x03, 0xFF, 0xFF, 0xE0,
+-    0x00, 0x0F, 0xFF, 0xFF, 0xF0, 0x00, 0x07, 0xFF, 0xFF, 0xF0, 0x00, 0x07, 0xFF, 0xFF, 0xE0, 0x00, 0x0F, 0xFF,
+-    0xFF, 0xF8, 0x00, 0x07, 0xFF, 0xFF, 0xE0, 0x00, 0x1F, 0xFF, 0xFF, 0xFC, 0x00, 0x03, 0xFF, 0xFF, 0xC0, 0x00,
+-    0x3F, 0xFF, 0xFF, 0xFC, 0x00, 0x01, 0xFF, 0xFF, 0x80, 0x00, 0x3F, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0xFF, 0xFF,
+-    0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x80, 0x00, 0x7F, 0xFE, 0x00, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xC0, 0x00,
+-    0x00, 0x00, 0x00, 0x03, 0xFF, 0xFF, 0xFF, 0xFF, 0xE0, 0x00, 0x00, 0x00, 0x00, 0x07, 0xFF, 0xFF, 0xFF, 0xFF,
+-    0xF8, 0x00, 0x7F, 0xFE, 0x00, 0x1F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFC, 0x00, 0xFF, 0xFF, 0x00, 0x3F, 0xFF, 0xFF,
+-    0xFF, 0xFF, 0xFF, 0x00, 0x0F, 0xF0, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xE0, 0x00, 0x00, 0x07, 0xFF,
+-    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xF8, 0x00, 0x00, 0x1F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x80, 0x01,
+-    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+-    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+-    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+-};
+-inline constexpr freeink::Icon icon_football_80 = {80, 80, 40, icon_football_80_bits};
+diff --git a/src/network/NewsFeed.cpp b/src/network/NewsFeed.cpp
+new file mode 100644
+index 000000000..35bb76f40
+--- /dev/null
++++ b/src/network/NewsFeed.cpp
+@@ -0,0 +1,307 @@
++#include "NewsFeed.h"
++
++#include <Arduino.h>
++#include <Logging.h>
++
++#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <iterator>
++
++#include "CrossPointSettings.h"
++#include "HttpDownloader.h"
++
++namespace {
++constexpr char FEED_URL[] = "https://www.sge4ever.de/feed/";
++constexpr size_t MAX_FEED_BYTES = 2 * 1024 * 1024;
++constexpr size_t MAX_ITEM_BYTES = 256 * 1024;
++constexpr size_t MAX_TEXT_BYTES = 64 * 1024;
++constexpr size_t MAX_ARTICLES = 40;
++constexpr uint32_t OLD_MS = 30 * 60 * 1000;
++
++void appendUtf8(std::string& out, const uint32_t cp) {
++  if (cp < 0x80) {
++    out += static_cast<char>(cp);
++  } else if (cp < 0x800) {
++    out += static_cast<char>(0xC0 | (cp >> 6));
++    out += static_cast<char>(0x80 | (cp & 0x3F));
++  } else if (cp < 0x10000) {
++    out += static_cast<char>(0xE0 | (cp >> 12));
++    out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
++    out += static_cast<char>(0x80 | (cp & 0x3F));
++  }
++  // Emoji lie above that, and the interface fonts have none.
++}
++
++// Appends the entity that starts at text[at] and returns the position behind it.
++size_t decodeEntity(const std::string& text, const size_t at, std::string& out) {
++  struct Named {
++    const char* name;
++    uint32_t cp;
++  };
++  static constexpr Named NAMES[] = {
++      {"amp", '&'},       {"lt", '<'},        {"gt", '>'},        {"quot", '"'},      {"apos", '\''},
++      {"nbsp", ' '},      {"auml", 0xE4},     {"ouml", 0xF6},     {"uuml", 0xFC},     {"Auml", 0xC4},
++      {"Ouml", 0xD6},     {"Uuml", 0xDC},     {"szlig", 0xDF},    {"ndash", 0x2013},  {"mdash", 0x2014},
++      {"bdquo", 0x201E},  {"ldquo", 0x201C},  {"rdquo", 0x201D},  {"lsquo", 0x2018},  {"rsquo", 0x2019},
++      {"sbquo", 0x201A},  {"hellip", 0x2026}, {"euro", 0x20AC},   {"eacute", 0xE9}};
++  const size_t end = text.find(';', at);
++  if (end == std::string::npos || end - at > 10) {
++    out += '&';
++    return at + 1;
++  }
++  const std::string name = text.substr(at + 1, end - at - 1);
++  if (name.size() > 1 && name[0] == '#') {
++    const bool hex = name[1] == 'x' || name[1] == 'X';
++    const uint32_t cp = static_cast<uint32_t>(std::strtoul(name.c_str() + (hex ? 2 : 1), nullptr, hex ? 16 : 10));
++    appendUtf8(out, cp == 0xA0 ? ' ' : cp);
++    return end + 1;
++  }
++  for (const auto& known : NAMES) {
++    if (name == known.name) {
++      appendUtf8(out, known.cp);
++      return end + 1;
++    }
++  }
++  out += '&';
++  return at + 1;
++}
++
++// Removes what the interface fonts cannot show, and doubled spaces.
++std::string tidyLine(const std::string& line) {
++  std::string out;
++  out.reserve(line.size());
++  for (size_t i = 0; i < line.size();) {
++    const auto c = static_cast<unsigned char>(line[i]);
++    const size_t length = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
++    const std::string letter = line.substr(i, length);
++    i += length;
++    if (length == 4 || letter == "\xEF\xB8\x8F" || letter == "\xE2\x80\x8D" || letter == "\xE2\x80\x8B" ||
++        letter == "\xC2\xAD") {
++      continue;
++    }
++    const bool space = letter == " " || letter == "\t" || letter == "\r" || letter == "\n" || letter == "\xC2\xA0";
++    if (!space) {
++      out += letter;
++    } else if (!out.empty() && out.back() != ' ') {
++      out += ' ';
++    }
++  }
++  while (!out.empty() && out.back() == ' ') out.pop_back();
++  return out;
++}
++
++std::string lowerTag(const std::string& html, const size_t at) {
++  std::string name;
++  for (size_t i = at; i < html.size() && name.size() < 12; ++i) {
++    const char c = html[i];
++    if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (c == '/' && name.empty())) {
++      name += c;
++    } else if (c >= 'A' && c <= 'Z') {
++      name += static_cast<char>(c + 'a' - 'A');
++    } else {
++      break;
++    }
++  }
++  return name;
++}
++
++// Plain paragraphs from the article's HTML, without pictures and embedded players.
++std::string htmlToText(const std::string& html) {
++  static constexpr const char* SKIPPED[] = {"script", "style", "figure", "iframe", "noscript", "svg", "form"};
++  static constexpr const char* BREAKS[] = {"p",  "/p", "br", "div", "/div",       "li",         "/li",    "tr", "/tr",
++                                           "ul", "ol", "hr", "h1",  "blockquote", "/blockquote", "table", "/table"};
++  std::string out;
++  std::string line;
++  bool heading = false;
++  const auto flush = [&] {
++    std::string tidy = tidyLine(line);
++    line.clear();
++    if (tidy.empty() || tidy == "•" || out.size() > MAX_TEXT_BYTES) return;
++    if (heading) tidy = "=== " + tidy + " ===";
++    out += tidy;
++    out += '\n';
++  };
++  for (size_t i = 0; i < html.size();) {
++    if (html[i] == '&') {
++      i = decodeEntity(html, i, line);
++      continue;
++    }
++    if (html[i] != '<') {
++      // Line ends in the source are not paragraphs.
++      line += html[i] == '\n' || html[i] == '\r' ? ' ' : html[i];
++      ++i;
++      continue;
++    }
++    if (html.compare(i, 4, "<!--") == 0) {
++      const size_t end = html.find("-->", i);
++      if (end == std::string::npos) break;
++      i = end + 3;
++      continue;
++    }
++    const std::string tag = lowerTag(html, i + 1);
++    size_t end = html.find('>', i);
++    if (end == std::string::npos) break;
++    if (std::find(std::begin(SKIPPED), std::end(SKIPPED), tag) != std::end(SKIPPED)) {
++      const size_t close = html.find("</" + tag, end);
++      if (close != std::string::npos) end = html.find('>', close);
++      if (end == std::string::npos) break;
++    } else if (tag.size() == 2 && tag[0] == 'h' && tag[1] >= '1' && tag[1] <= '6') {
++      flush();
++      heading = true;
++    } else if (tag.size() == 3 && tag[0] == '/' && tag[1] == 'h' && tag[2] >= '1' && tag[2] <= '6') {
++      flush();
++      heading = false;
++    } else if (std::find(std::begin(BREAKS), std::end(BREAKS), tag) != std::end(BREAKS)) {
++      flush();
++      if (tag == "li") line = "• ";
++    } else if (tag == "/td" || tag == "/th") {
++      line += "  ";
++    }
++    i = end + 1;
++  }
++  flush();
++  return out;
++}
++
++// Content of <name>...</name>, with or without CDATA.
++std::string element(const std::string& item, const char* name) {
++  const std::string open = std::string("<") + name + ">";
++  size_t from = item.find(open);
++  if (from == std::string::npos) return "";
++  from += open.size();
++  const size_t to = item.find(std::string("</") + name + ">", from);
++  if (to == std::string::npos) return "";
++  static constexpr char CDATA[] = "<![CDATA[";
++  const size_t cdata = item.find(CDATA, from);
++  if (cdata != std::string::npos && cdata < to) {
++    const size_t start = cdata + sizeof(CDATA) - 1;
++    const size_t end = item.rfind("]]>", to);
++    return end == std::string::npos || end < start ? "" : item.substr(start, end - start);
++  }
++  return item.substr(from, to - from);
++}
++
++std::string plainLine(const std::string& html) {
++  std::string text = htmlToText(html);
++  std::replace(text.begin(), text.end(), '\n', ' ');
++  return tidyLine(text);
++}
++
++// "Thu, 31 Dec 2026 19:04:00 +0000" in local seconds.
++int64_t parseDate(const std::string& text) {
++  static constexpr char MONTHS[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
++  char name[4] = {};
++  int day = 0, year = 0, hour = 0, minute = 0, second = 0, zone = 0;
++  const size_t comma = text.find(',');
++  const char* from = text.c_str() + (comma == std::string::npos ? 0 : comma + 1);
++  if (sscanf(from, "%d %3s %d %d:%d:%d %d", &day, name, &year, &hour, &minute, &second, &zone) < 6) return 0;
++  const char* found = std::strstr(MONTHS, name);
++  if (!found) return 0;
++  const int month = static_cast<int>(found - MONTHS) / 3 + 1;
++  // Days since 1970-01-01 in the Gregorian calendar.
++  const int y = year - (month <= 2 ? 1 : 0);
++  const int era = y / 400;
++  const int yearOfEra = y - era * 400;
++  const int dayOfYear = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1;
++  const int64_t days = era * 146097LL + yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear - 719468;
++  const int64_t utc = days * 86400 + hour * 3600 + minute * 60 + second - (zone / 100 * 3600 + zone % 100 * 60);
++  return utc + (static_cast<int64_t>(SETTINGS.clockUtcOffsetQ) - 48) * 15 * 60;
++}
++}  // namespace
++
++bool NewsFeed::isOld() const { return list.empty() || millis() - loadedAt >= OLD_MS; }
++
++bool NewsFeed::start(const bool older) {
++  if (active || (older && !canLoadOlder())) return false;
++  const auto state = wifi.start();
++  lastProblem = state == QuietWifi::State::NoNetwork ? Problem::NoNetwork
++                : state == QuietWifi::State::Failed  ? Problem::NoConnection
++                                                     : Problem::None;
++  requestedPage = older ? lastPage + 1 : 1;
++  done = false;
++  active = lastProblem == Problem::None;
++  return active;
++}
++
++bool NewsFeed::poll() {
++  if (!active) return false;
++  if (done) return true;
++  const auto state = wifi.poll();
++  if (state == QuietWifi::State::Joining) return false;
++  lastProblem = state != QuietWifi::State::Ready ? Problem::NoConnection
++                : fetch(requestedPage)           ? Problem::None
++                                                 : Problem::NoData;
++  done = true;
++  return true;
++}
++
++void NewsFeed::finishLoading() {
++  if (lastProblem == Problem::None) {
++    if (requestedPage == 1) {
++      list.clear();
++      reachedEnd = false;
++    }
++    const size_t before = list.size();
++    for (auto& article : loaded) {
++      // A new article may have moved the last one of the previous page here.
++      const bool known = std::any_of(list.begin(), list.end(), [&](const Article& entry) {
++        return entry.published == article.published && entry.title == article.title;
++      });
++      if (!known && list.size() < MAX_ARTICLES) list.push_back(std::move(article));
++    }
++    lastPage = requestedPage;
++    reachedEnd = list.size() == before || list.size() >= MAX_ARTICLES;
++    loadedAt = millis();
++  }
++  stop();
++}
++
++void NewsFeed::stop() {
++  wifi.stop();
++  active = false;
++  done = false;
++  loaded.clear();
++  loaded.shrink_to_fit();
++}
++
++bool NewsFeed::fetch(const int page) {
++  loaded.clear();
++  std::string url = FEED_URL;
++  if (page > 1) url += "?paged=" + std::to_string(page);
++  std::string buffer;
++  bool tooLarge = false;
++  HttpDownloader::DownloadOptions options;
++  options.transport = HttpDownloader::Transport::WOLFSSL;
++  options.maxBytes = MAX_FEED_BYTES;
++  // Each article is converted as soon as it is complete, so the feed is never in memory as a whole.
++  const auto result = HttpDownloader::streamUrl(
++      url,
++      [&](const uint8_t* data, const size_t length) {
++        static constexpr char END[] = "</item>";
++        size_t search = buffer.size() > sizeof(END) ? buffer.size() - sizeof(END) : 0;
++        buffer.append(reinterpret_cast<const char*>(data), length);
++        size_t end;
++        while ((end = buffer.find(END, search)) != std::string::npos) {
++          const size_t begin = buffer.rfind("<item>", end);
++          if (begin != std::string::npos) {
++            const std::string item = buffer.substr(begin, end - begin);
++            Article article;
++            article.title = plainLine(element(item, "title"));
++            article.author = plainLine(element(item, "dc:creator"));
++            article.published = parseDate(element(item, "pubDate"));
++            article.text = htmlToText(element(item, "content:encoded"));
++            if (article.text.empty()) article.text = htmlToText(element(item, "description"));
++            if (!article.title.empty()) loaded.push_back(std::move(article));
++          }
++          buffer.erase(0, end + sizeof(END) - 1);
++          search = 0;
++        }
++        tooLarge = buffer.size() > MAX_ITEM_BYTES;
++        return !tooLarge;
++      },
++      nullptr, "", "", options);
++  LOG_INF("NEWS", "%u articles, result %d", static_cast<unsigned>(loaded.size()), static_cast<int>(result));
++  return !loaded.empty();
++}
+diff --git a/src/network/NewsFeed.h b/src/network/NewsFeed.h
+new file mode 100644
+index 000000000..7a06e5ab5
+--- /dev/null
++++ b/src/network/NewsFeed.h
+@@ -0,0 +1,50 @@
++#pragma once
++
++#include <cstdint>
++#include <string>
++#include <vector>
++
++#include "QuietWifi.h"
++
++// Articles of sge4ever.de from the feed the site offers for reading apps. They
++// stay in memory while the page is open; nothing is written to the SD card.
++class NewsFeed {
++ public:
++  enum class Problem : uint8_t { None, NoNetwork, NoConnection, NoData };
++
++  struct Article {
++    std::string title;
++    std::string author;
++    int64_t published = 0;  // Local seconds
++    std::string text;       // One paragraph per line, "== Title ==" for headings
++  };
++
++  const std::vector<Article>& articles() const { return list; }
++  Problem problem() const { return lastProblem; }
++  bool busy() const { return active; }
++  bool canLoadOlder() const { return !list.empty() && !reachedEnd; }
++  // Nothing loaded yet, or longer than half an hour ago.
++  bool isOld() const;
++
++  // The newest articles, or the next older ones behind those already listed.
++  bool start(bool older);
++  // Call from the activity loop. The request blocks for a moment. True when it
++  // has ended: call finishLoading() while nothing is being painted.
++  bool poll();
++  void finishLoading();
++  void stop();
++
++ private:
++  bool fetch(int page);
++
++  std::vector<Article> list;
++  std::vector<Article> loaded;
++  int lastPage = 0;
++  int requestedPage = 1;
++  bool reachedEnd = false;
++  bool active = false;
++  bool done = false;
++  uint32_t loadedAt = 0;
++  Problem lastProblem = Problem::None;
++  QuietWifi wifi;
++};
+diff --git a/src/network/TeamSchedule.cpp b/src/network/TeamSchedule.cpp
+index 1f498ce84..05864b668 100644
+--- a/src/network/TeamSchedule.cpp
++++ b/src/network/TeamSchedule.cpp
+@@ -17,8 +17,8 @@
+ #include "JsonRequest.h"
+ 
+ namespace {
+-constexpr char PATH[] = "/.crosspoint/team_season.json";
+-constexpr char OLD_PATH[] = "/.crosspoint/team_schedule.json";
++constexpr char PATH[] = "/.crosspoint/team_matches.json";
++constexpr const char* OLD_PATHS[] = {"/.crosspoint/team_schedule.json", "/.crosspoint/team_season.json"};
+ constexpr char API[] = "https://api.openligadb.de";
+ constexpr char FIGURES_URL[] = "https://www.football-data.co.uk/mmz4281/";
+ constexpr char TEAM_FILTER[] = "Frankfurt";
+@@ -61,12 +61,34 @@ int seasonAt(const int64_t localSeconds) {
+   return localSeconds >= daysFromCivil(year, 7, 1) * 86400 ? year : year - 1;
+ }
+ 
+-// Three letters such as "S04" say little.
+-std::string shortName(const JsonObjectConst team) {
+-  const std::string name = team["shortName"] | "";
+-  return name.size() <= 3 ? team["teamName"] | name.c_str() : name;
++std::string clubName(const JsonObjectConst team, const int id) {
++  return id == TeamSchedule::TEAM_ID ? TeamSchedule::TEAM_NAME : team["teamName"] | "";
+ }
+ 
++struct Stadium {
++  int32_t teamId;
++  const char* name;
++};
++// The database does not name them. Names of the 2026/27 season from bundesliga.com.
++constexpr Stadium STADIUMS[] = {{6, "BayArena"},
++                                {7, "Signal Iduna Park"},
++                                {9, "Veltins-Arena"},
++                                {16, "MHPArena"},
++                                {31, "Home Deluxe Arena"},
++                                {40, "Allianz Arena"},
++                                {65, "RheinEnergieStadion"},
++                                {80, "An der Alten Försterei"},
++                                {81, "Mewa Arena"},
++                                {87, "ista-Borussia-Park"},
++                                {91, "Deutsche Bank Park"},
++                                {95, "WWK Arena"},
++                                {100, "Volksparkstadion"},
++                                {112, "Europa-Park Stadion"},
++                                {134, "Weserstadion"},
++                                {175, "SNP Arena"},
++                                {198, "Ursapharm-Arena"},
++                                {1635, "Red Bull Arena"}};
++
+ std::vector<std::string> splitCsv(const std::string& line) {
+   std::vector<std::string> cells;
+   size_t from = 0;
+@@ -91,6 +113,16 @@ int64_t TeamSchedule::localNow() {
+   return now == 0 ? 0 : now + (static_cast<int64_t>(SETTINGS.clockUtcOffsetQ) - 48) * 15 * 60;
+ }
+ 
++const char* TeamSchedule::stadiumOf(const Match& match) {
++  // The cup final has a fixed venue, whoever is listed first.
++  if (match.competition == Competition::Cup && match.round == "Finale") return "Olympiastadion Berlin";
++  if (match.competition == Competition::Europe && match.round == "Finale") return nullptr;
++  const int32_t host = match.home ? TEAM_ID : match.opponentId;
++  const auto found = std::find_if(std::begin(STADIUMS), std::end(STADIUMS),
++                                  [&](const Stadium& entry) { return entry.teamId == host; });
++  return found == std::end(STADIUMS) ? nullptr : found->name;
++}
++
+ int TeamSchedule::rankOf(const int32_t teamId) const {
+   const auto row =
+       std::find_if(standings.begin(), standings.end(), [&](const TableRow& entry) { return entry.teamId == teamId; });
+@@ -109,7 +141,9 @@ size_t TeamSchedule::nextIndex() const {
+ }
+ 
+ void TeamSchedule::load() {
+-  if (Storage.exists(OLD_PATH)) Storage.remove(OLD_PATH);
++  for (const char* old : OLD_PATHS) {
++    if (Storage.exists(old)) Storage.remove(old);
++  }
+   if (!Storage.exists(PATH)) return;
+   std::string raw;
+   JsonDocument doc;
+@@ -135,7 +169,6 @@ void TeamSchedule::load() {
+     match.opponentId = entry["opp"];
+     match.round = entry["round"] | "";
+     match.opponent = entry["name"] | "";
+-    match.opponentFull = entry["full"] | "";
+     for (const JsonArrayConst row : entry["goals"].as<JsonArrayConst>()) {
+       const int flags = row[3];
+       match.goals.push_back({row[0], row[1], row[2], (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0,
+@@ -186,7 +219,6 @@ bool TeamSchedule::save() const {
+     entry["opp"] = match.opponentId;
+     if (!match.round.empty()) entry["round"] = match.round;
+     entry["name"] = match.opponent;
+-    entry["full"] = match.opponentFull;
+     for (const auto& goal : match.goals) {
+       const JsonArray row = entry["goals"].add<JsonArray>();
+       row.add(goal.minute);
+@@ -313,7 +345,7 @@ bool TeamSchedule::fetchMatches(const std::string& league, const Competition com
+   for (const char* key : {"matchID", "matchDateTime", "matchIsFinished"}) kept[key] = true;
+   for (const char* key : {"groupOrderID", "groupName"}) kept["group"][key] = true;
+   for (const char* team : {"team1", "team2"}) {
+-    for (const char* key : {"teamId", "teamName", "shortName"}) kept[team][key] = true;
++    for (const char* key : {"teamId", "teamName"}) kept[team][key] = true;
+   }
+   for (const char* key : {"resultTypeID", "resultOrderID", "pointsTeam1", "pointsTeam2"}) {
+     kept["matchResults"][0][key] = true;
+@@ -336,8 +368,7 @@ bool TeamSchedule::fetchMatches(const std::string& league, const Competition com
+     match.id = entry["matchID"] | 0;
+     match.competition = competition;
+     match.opponentId = other["teamId"] | 0;
+-    match.opponentFull = other["teamName"] | "";
+-    match.opponent = shortName(other);
++    match.opponent = clubName(other, match.opponentId);
+     match.start = parseLocal(entry["matchDateTime"]);
+     match.matchday = entry["group"]["groupOrderID"] | 0;
+     if (competition != Competition::League) match.round = entry["group"]["groupName"] | "";
+@@ -414,7 +445,7 @@ void TeamSchedule::fetchTable() {
+   JsonDocument doc;
+   if (!requestJson(std::string(API) + "/getbltable/bl1/" + std::to_string(newSeason), doc, MAX_TABLE_BYTES)) return;
+   for (const JsonObjectConst team : doc.as<JsonArrayConst>()) {
+-    newStandings.push_back({team["teamInfoId"] | 0, shortName(team), team["matches"] | 0, team["won"] | 0,
++    newStandings.push_back({team["teamInfoId"] | 0, clubName(team, team["teamInfoId"] | 0), team["matches"] | 0, team["won"] | 0,
+                             team["draw"] | 0, team["lost"] | 0, team["goals"] | 0, team["opponentGoals"] | 0,
+                             team["points"] | 0});
+   }
+diff --git a/src/network/TeamSchedule.h b/src/network/TeamSchedule.h
+index 8bd0f4f4f..007518f11 100644
+--- a/src/network/TeamSchedule.h
++++ b/src/network/TeamSchedule.h
+@@ -15,6 +15,7 @@
+ class TeamSchedule {
+  public:
+   static constexpr int TEAM_ID = 91;
++  static constexpr char TEAM_NAME[] = "SG Eintracht Frankfurt";
+ 
+   enum class Problem : uint8_t { None, NoNetwork, NoConnection, NoData };
+   enum class Competition : uint8_t { League, Cup, Europe };
+@@ -44,9 +45,8 @@ class TeamSchedule {
+     int8_t halfHome = -1;
+     int8_t halfAway = -1;
+     int32_t opponentId = 0;
+-    std::string round;         // "Viertelfinale"; empty for the league
+-    std::string opponent;      // Short name
+-    std::string opponentFull;  // Official name
++    std::string round;     // "Viertelfinale"; empty for the league
++    std::string opponent;  // Full club name
+     std::vector<Goal> goals;
+     bool hasFigures = false;
+     std::array<std::array<uint8_t, 2>, FIGURES> figures{};  // Home, away
+@@ -66,6 +66,8 @@ class TeamSchedule {
+   void load();
+   const std::vector<Match>& matches() const { return fixtures; }
+   const std::vector<TableRow>& table() const { return standings; }
++  // Where the match is played, or nullptr when that is not known.
++  static const char* stadiumOf(const Match& match);
+   // 1-based place, or 0 when the team is not in the table.
+   int rankOf(int32_t teamId) const;
+   // Index of the running or next match; matches().size() after the season.
+-- 
+2.43.0
+

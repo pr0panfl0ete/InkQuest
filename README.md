@@ -1,1 +1,53 @@
-# InkQuest
+# InkQuest für den Xteink X4 Pro
+
+InkQuest ist eine eigene, inoffizielle Fassung von [CrossInk](https://github.com/uxjulia/CrossInk) mit eigenem Logo und einem zusätzlichen Startbildschirm: aktuelles Buch, Lesezeit heute und in dieser Woche, 7-Tage-Schnitt, Serie, Wochendiagramm und die letzten drei Bücher. Dazu kommen Wetter, Zeitung, Eintracht-Seiten, Wikipedia-Suche und eine Bibliothek mit Covern. Alles Übrige stammt aus CrossInk. Was sich wann geändert hat, steht im [Log](CHANGELOG.md).
+
+**Nur für den Xteink X4 Pro.** Nicht auf X3, X4 oder X4 Classic aufspielen.
+
+## Erstinstallation
+
+1. Dieses Repo muss **öffentlich** sein, solange der Reader nach Updates sucht.
+2. Unter **Actions → Firmware bauen → Run workflow** den ersten Bau starten, falls er nicht schon läuft.
+3. Unter **Releases** die Datei `firmware-x4-pro-v….bin` herunterladen und auf die SD-Karte kopieren. Vorher die Karte sichern, auch den versteckten Ordner `.crosspoint`.
+4. Auf dem Reader in den Einstellungen **SD-Karten Firmware-Update** öffnen und die Datei auswählen.
+5. Beim ersten Start stellt InkQuest sich einmalig selbst ein: Startbildschirm Lesestatistik, Deutsch, Datum wie 28.05.2027, 24-Stunden-Uhr und das Cover des aktuellen Buchs als Standby-Bild. Danach bleibt jede eigene Änderung erhalten.
+
+Uhrzeit und Datum stellen sich beim Wetterabruf selbst, auch auf Sommer- und Winterzeit. Ohne Wetter: **Einstellungen → System → Gerät**.
+
+Unten stehen nur Bibliothek, Dateien, Wikipedia-Suche, Zeitung, Spielplan und Einstellungen; Lesezeichen und Plugins kommen dazu, wenn es welche gibt. Die ausführliche Statistik öffnet sich per Tipp auf das Diagramm, die **Datenübertragung** liegt unter **Einstellungen → System**.
+
+Bedienung: Der Pfeil oben links geht einen Schritt zurück, die Home-Taste direkt zum Startbildschirm. Die obere Leiste mit Akku, Datum, Uhrzeit und Wetter steht überall außer in Büchern.
+
+Wetter: oben rechts auf **Ort wählen** tippen und den Ort eingeben. Der Reader muss dafür ein WLAN gespeichert haben. Die Daten stammen von [Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0). Der Ort bleibt auf der SD-Karte und wird nur für die Abfrage an Open-Meteo geschickt.
+
+Ein Tipp auf das Wetter öffnet die Vorhersage: jetzt, die nächsten 24 Stunden und sieben Tage. Der Kreispfeil lädt neu, ein Tipp auf den Ortsnamen ändert den Ort.
+
+Eintracht: Der **Fußball** zeigt das nächste Spiel von Eintracht Frankfurt, alle Spiele in Bundesliga, DFB-Pokal und Europapokal sowie die Reiter Spieltag (alle neun Partien), Tabelle und Torjäger. Der nächste Gegner steht mit Tabellenwerten und Form neben der Eintracht, das nächste Spiel auch auf dem Startbildschirm. Ein Tipp auf ein Spiel, auch auf fremde Partien im Spieltag, öffnet Torschützen und Statistik, vor dem Spiel den Vergleich beider Teams mit ihren letzten fünf Spielen; der Direktvergleich zeigt die letzten zehn Duelle. Unter **News** stehen die Artikel von [SGE4EVER.de](https://www.sge4ever.de/) aus dem Feed der Seite; sie werden nur zum Lesen geladen und nicht gespeichert. Spiele, Tore und Tabelle stammen von [OpenLigaDB](https://www.openligadb.de/) (ODbL), Torschüsse, erwartete Tore, Ecken, Fouls und Karten der Bundesliga-Spiele von [football-data.co.uk](https://www.football-data.co.uk/), Zuschauer und Schiedsrichter aus dem Saisonartikel der englischen Wikipedia (CC BY-SA 4.0). Ein eigenes Bild statt des Bierkrugs: als `spielvorschau.bmp` (BMP, 80 x 80 Pixel, größere werden verkleinert) in den Ordner `InkQuest` auf der SD-Karte legen. Für jeden Gegner kann ein eigenes Bild in `InkQuest/vereine/` liegen, benannt nach dem Vereinskürzel (zum Beispiel `S04.bmp`); alle Kürzel stehen in `InkQuest/LIESMICH.txt`. InkQuest enthält selbst keine Vereinswappen.
+
+Zeitung: Das **Zeitungssymbol** öffnet die Meldungen des Tages mit den Schlagzeilen auf einer Seite und je einem Reiter pro Rubrik. Eine Ausgabe hat höchstens 15 Meldungen je Rubrik, keine älter als zwei Tage, und bleibt bis zur nächsten auf der SD-Karte, also auch ohne WLAN lesbar. Ein Tipp auf eine Meldung lädt den ganzen Artikel von der Seite der Quelle und zeigt nur den Text. Bleibt es beim Anriss, steht der Grund darunter, zum Beispiel ein Bezahlartikel. Die Quellen stehen in `InkQuest/quellen.txt` auf der SD-Karte: je Zeile `Rubrik | Name | Adresse des RSS-Feeds`, höchstens 4 Rubriken und 8 Quellen. Voreingestellt sind tagesschau, Deutsche Welle, kicker und finanzmarktwelt. InkQuest steht in keiner Verbindung zu diesen Anbietern; die Texte gehören ihnen und werden nur zum eigenen Lesen geladen.
+
+Gelesene Artikel stehen in Zeitung und Eintracht-News grau. Gemerkt wird dafür nur eine Kennziffer je Artikel.
+
+Artikel aus Zeitung, Eintracht-News und Wikipedia haben unter **Aa** eigene Einstellungen für Schriftart, Größe, Zeilenabstand und Licht. Bücher haben ihre eigenen, ebenfalls unter **Aa** im Buchmenü. Beide bleiben nach Neustart und Update erhalten. Die Zeit in einem Artikel zählt zur Lesezeit und zur Serie, nach denselben Regeln wie in Büchern, aber zu keinem Buch. Spielplan, Tabellen und Artikellisten zählen nicht.
+
+Wikipedia: **Globus** antippen, Begriff eingeben, Treffer wählen. Die letzten 15 Suchbegriffe stehen zum Antippen darunter. Das WLAN ist nur während des Ladens an. Die Texte stehen unter CC BY-SA 4.0.
+
+WLAN und Hotspots: von oben wischen und das WLAN-Symbol antippen. Benutzt wird immer nur das aktive Netz; auf ein anderes, zum Beispiel den Handy-Hotspot, schaltet der Reader nur nach einem Tipp um. Netze lassen sich auch am Rechner eintragen: in `InkQuest/wlan.txt` auf der SD-Karte je Zeile `Name;Passwort`. Der Reader übernimmt sie beim nächsten Start und löscht sie danach aus der Datei.
+
+Deutsch und Englisch sind fest eingebaut. Die Sprachpakete von CrossInk passen nicht zu InkQuest und werden deshalb nicht angeboten.
+
+## Updates
+
+Ein Update tauscht nur die Firmware. Bücher, Statistiken, Einstellungen und der Ordner `InkQuest` auf der SD-Karte bleiben unberührt.
+
+Jeden Morgen wird geprüft, ob es eine neue CrossInk-Version gibt. Wenn ja, wird sie mit den Anpassungen gebaut und hier veröffentlicht. Der Reader findet sie über **Einstellungen → System → Nach Updates suchen**. GitHub legt dazu eine Meldung unter **Issues** an.
+
+Passt die Anpassung nicht mehr zur neuen Version, schlägt der Lauf fehl, es erscheint kein Update und GitHub meldet auch das unter **Issues**. Der Reader behält dann die bisherige Version. In diesem Fall muss `patches/` überarbeitet werden.
+
+Nach einer eigenen Änderung an `patches/` die Zahl in `REVISION` um eins erhöhen und den Eintrag in `CHANGELOG.md` ergänzen. Nach einem Update zeigt der Reader das Log einmal von selbst, später unter **Einstellungen → System → InkQuest-Log**.
+
+## Zurück zum normalen CrossInk
+
+Die offizielle Datei `firmware-x4-pro-v….bin` von CrossInk auf die SD-Karte kopieren und genauso installieren.
+
+Lizenz: MIT, siehe `LICENSE`.

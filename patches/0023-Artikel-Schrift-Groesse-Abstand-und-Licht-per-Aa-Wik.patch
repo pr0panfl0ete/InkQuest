@@ -1,0 +1,1204 @@
+From 5e12b96fb58c8f6d09a77927b13886f274916505 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 2 Jan 2027 12:40:03 +0100
+Subject: [PATCH] Artikel: Schrift, Groesse, Abstand und Licht per Aa,
+ Wikipedia merkt sich die letzten Suchen
+
+---
+ lib/I18n/translations/english.yaml        |   6 +
+ lib/I18n/translations/german.yaml         |   6 +
+ src/SdCardFontSystem.cpp                  |  36 ++++
+ src/SdCardFontSystem.h                    |   5 +
+ src/activities/util/FootballActivity.cpp  |  20 +++
+ src/activities/util/FootballActivity.h    |   2 +
+ src/activities/util/NewspaperActivity.cpp |  30 +++-
+ src/activities/util/NewspaperActivity.h   |   2 +
+ src/activities/util/WikipediaActivity.cpp | 141 +++++++++++++--
+ src/activities/util/WikipediaActivity.h   |  12 +-
+ src/components/ArticlePanel.cpp           | 207 ++++++++++++++++++++++
+ src/components/ArticlePanel.h             |  48 +++++
+ src/components/TextPager.cpp              |  66 +++++--
+ src/components/TextPager.h                |   7 +-
+ src/components/TouchHeaderBackButton.cpp  |  26 ++-
+ src/components/TouchHeaderBackButton.h    |   7 +-
+ src/util/ArticleStyle.cpp                 |  45 +++++
+ src/util/ArticleStyle.h                   |  26 +++
+ 18 files changed, 653 insertions(+), 39 deletions(-)
+ create mode 100644 src/components/ArticlePanel.cpp
+ create mode 100644 src/components/ArticlePanel.h
+ create mode 100644 src/util/ArticleStyle.cpp
+ create mode 100644 src/util/ArticleStyle.h
+
+diff --git a/lib/I18n/translations/english.yaml b/lib/I18n/translations/english.yaml
+index 266cfa6fa..f768ec173 100644
+--- a/lib/I18n/translations/english.yaml
++++ b/lib/I18n/translations/english.yaml
+@@ -522,6 +522,12 @@ STR_WEATHER_SNOW: "Snow"
+ STR_WEATHER_SHOWERS: "Showers"
+ STR_WEATHER_STORM: "Storm"
+ STR_WIKI_PROMPT: "Search Wikipedia"
++STR_ARTICLE_FONT: "Typeface"
++STR_ARTICLE_LIGHT_OFF: "Off"
++STR_ARTICLE_MORE_FONTS: "Load more fonts"
++STR_ARTICLE_SIZE: "Size"
++STR_WIKI_CLEAR: "Clear history"
++STR_WIKI_RECENT: "Recent searches"
+ STR_WIKI_SEARCHING: "Searching …"
+ STR_WIKI_NO_RESULTS: "Nothing found"
+ STR_WIKI_FAILED: "Wikipedia cannot be reached"
+diff --git a/lib/I18n/translations/german.yaml b/lib/I18n/translations/german.yaml
+index 3030b941f..1e0e38f9d 100644
+--- a/lib/I18n/translations/german.yaml
++++ b/lib/I18n/translations/german.yaml
+@@ -420,6 +420,12 @@ STR_WEATHER_SNOW: "Schnee"
+ STR_WEATHER_SHOWERS: "Schauer"
+ STR_WEATHER_STORM: "Gewitter"
+ STR_WIKI_PROMPT: "Wikipedia durchsuchen"
++STR_ARTICLE_FONT: "Schriftart"
++STR_ARTICLE_LIGHT_OFF: "Aus"
++STR_ARTICLE_MORE_FONTS: "Weitere Schriften laden"
++STR_ARTICLE_SIZE: "Größe"
++STR_WIKI_CLEAR: "Verlauf löschen"
++STR_WIKI_RECENT: "Letzte Suchen"
+ STR_WIKI_SEARCHING: "Suche …"
+ STR_WIKI_NO_RESULTS: "Nichts gefunden"
+ STR_WIKI_FAILED: "Wikipedia ist nicht erreichbar"
+diff --git a/src/SdCardFontSystem.cpp b/src/SdCardFontSystem.cpp
+index ef4900caf..2165ef868 100644
+--- a/src/SdCardFontSystem.cpp
++++ b/src/SdCardFontSystem.cpp
+@@ -9,6 +9,7 @@
+ #include <Logging.h>
+ #include <MemoryBudget.h>
+ 
++#include <algorithm>
+ #include <cstdio>
+ #include <cstring>
+ 
+@@ -493,6 +494,41 @@ DictionaryFontActivation SdCardFontSystem::activateDictionaryFont(GfxRenderer& r
+   return {readerFontId, false};
+ }
+ 
++uint8_t SdCardFontSystem::nextSize(const char* familyName, const uint8_t points, const int direction,
++                                   const uint8_t low, const uint8_t high) {
++  ensureRegistry();
++  const auto* family = familyName[0] ? registry_.findFamily(familyName) : nullptr;
++  if (!family || !family->ensureDetails() || family->isScalable()) {
++    return static_cast<uint8_t>(std::clamp<int>(points + direction, low, high));
++  }
++  uint8_t next = points;
++  for (const uint8_t size : family->availableSizes()) {
++    if (direction < 0 ? size < points && (next == points || size > next)
++                      : size > points && (next == points || size < next)) {
++      next = size;
++    }
++  }
++  return std::clamp(next, low, high);
++}
++
++int SdCardFontSystem::largerFont(GfxRenderer& renderer, const char* familyName, const uint8_t points) {
++#if CROSSINK_SCALABLE_FONTS
++  ScalableFontAccess access;
++#endif
++  ensureRegistry();
++  const auto* family = registry_.findFamily(familyName);
++  if (!family || !family->ensureDetails() || manager_.currentFamilyName() != familyName) return 0;
++  uint8_t size = points;
++  if (!family->isScalable()) {
++    size = 0;
++    for (const uint8_t offered : family->availableSizes()) {
++      if (offered >= points && (size == 0 || offered < size)) size = offered;
++    }
++    if (size == 0 || size > points + 4 || !MemoryBudget::hasHeapForDictionarySdFont(MemoryBudget::snapshot())) return 0;
++  }
++  return manager_.loadFamilyExtraSize(*family, renderer, size);
++}
++
+ int SdCardFontSystem::restoreReaderFont(GfxRenderer& renderer) { return restoreReaderFont(renderer, false); }
+ 
+ void SdCardFontSystem::retryReaderBitmapLayout(GfxRenderer& renderer, const int layoutFontId) {
+diff --git a/src/SdCardFontSystem.h b/src/SdCardFontSystem.h
+index f74ad9841..6178c1c9c 100644
+--- a/src/SdCardFontSystem.h
++++ b/src/SdCardFontSystem.h
+@@ -115,6 +115,11 @@ class SdCardFontSystem {
+   DictionaryFontActivation activateDictionaryFont(GfxRenderer& renderer, const char* familyName,
+                                                   uint8_t targetPointSize = 0);
+ 
++  // For articles: the next size a family offers, and a font of at least `points`
++  // beside the activated one (0 when there is none). An empty name is a built-in family.
++  uint8_t nextSize(const char* familyName, uint8_t points, int direction, uint8_t low, uint8_t high);
++  int largerFont(GfxRenderer& renderer, const char* familyName, uint8_t points);
++
+   // Restore the saved reader font after a dictionary lookup and return its ID.
+   int restoreReaderFont(GfxRenderer& renderer);
+ 
+diff --git a/src/activities/util/FootballActivity.cpp b/src/activities/util/FootballActivity.cpp
+index 90e1dc2e1..ba1afe8ff 100644
+--- a/src/activities/util/FootballActivity.cpp
++++ b/src/activities/util/FootballActivity.cpp
+@@ -12,6 +12,7 @@
+ #include <vector>
+ 
+ #include "MappedInputManager.h"
++#include "activities/settings/FontDownloadActivity.h"
+ #include "components/InfoPage.h"
+ #include "components/TouchHeaderBackButton.h"
+ #include "components/UITheme.h"
+@@ -121,6 +122,7 @@ void FootballActivity::onEnter() {
+ void FootballActivity::onExit() {
+   schedule.stop();
+   news.stop();
++  panel.close();
+   pager.close();
+   Activity::onExit();
+ }
+@@ -485,6 +487,22 @@ void FootballActivity::loop() {
+   if (!mappedInput.wasScreenTouchDown(x, y)) pollNetwork();
+ 
+   const Rect header = TouchHeaderBackButton::standardHeaderRect(renderer);
++  if (view == View::Article) {
++    switch (panel.handleInput(mappedInput, header)) {
++      case ArticlePanel::Event::Handled:
++        requestUpdate();
++        return;
++      case ArticlePanel::Event::MoreFonts:
++        startActivityForResult(std::make_unique<FontDownloadActivity>(renderer, mappedInput),
++                               [this](const ActivityResult&) {
++                                 panel.fontsChanged();
++                                 requestUpdate();
++                               });
++        return;
++      case ArticlePanel::Event::None:
++        break;
++    }
++  }
+   if (TouchHeaderBackButton::wasTapped(mappedInput, header) ||
+       mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+     if (view == View::Match) {
+@@ -1330,7 +1348,9 @@ void FootballActivity::render(RenderLock&&) {
+   }
+   if (view == View::Article) {
+     TouchHeaderBackButton::drawCentered(renderer, header, NEWS_NAME);
++    panel.drawButton(header);
+     pager.draw();
++    panel.draw();
+     renderer.displayBuffer();
+     return;
+   }
+diff --git a/src/activities/util/FootballActivity.h b/src/activities/util/FootballActivity.h
+index ed0137f4b..9e89fd7c3 100644
+--- a/src/activities/util/FootballActivity.h
++++ b/src/activities/util/FootballActivity.h
+@@ -4,6 +4,7 @@
+ 
+ #include "activities/Activity.h"
+ #include "components/themes/BaseTheme.h"
++#include "components/ArticlePanel.h"
+ #include "components/TextPager.h"
+ #include "network/NewsFeed.h"
+ #include "network/TeamSchedule.h"
+@@ -91,6 +92,7 @@ class FootballActivity final : public Activity {
+   int shownPending = 0;
+   NewsFeed news;
+   TextPager pager;
++  ArticlePanel panel{renderer, pager};
+   ReadMarks readMarks;
+   int topArticle = 0;
+   bool newsPending = false;
+diff --git a/src/activities/util/NewspaperActivity.cpp b/src/activities/util/NewspaperActivity.cpp
+index 482b7b4f0..93798c8df 100644
+--- a/src/activities/util/NewspaperActivity.cpp
++++ b/src/activities/util/NewspaperActivity.cpp
+@@ -7,6 +7,7 @@
+ #include <cstdio>
+ 
+ #include "MappedInputManager.h"
++#include "activities/settings/FontDownloadActivity.h"
+ #include "components/InfoPage.h"
+ #include "components/TouchHeaderBackButton.h"
+ #include "components/UITheme.h"
+@@ -41,6 +42,7 @@ void NewspaperActivity::onEnter() {
+ 
+ void NewspaperActivity::onExit() {
+   paper.stop();
++  panel.close();
+   pager.close();
+   Activity::onExit();
+ }
+@@ -301,6 +303,22 @@ void NewspaperActivity::loop() {
+   if (!mappedInput.wasScreenTouchDown(x, y)) pollNetwork();
+ 
+   const Rect header = TouchHeaderBackButton::standardHeaderRect(renderer);
++  if (reading) {
++    switch (panel.handleInput(mappedInput, header)) {
++      case ArticlePanel::Event::Handled:
++        requestUpdate();
++        return;
++      case ArticlePanel::Event::MoreFonts:
++        startActivityForResult(std::make_unique<FontDownloadActivity>(renderer, mappedInput),
++                               [this](const ActivityResult&) {
++                                 panel.fontsChanged();
++                                 requestUpdate();
++                               });
++        return;
++      case ArticlePanel::Event::None:
++        break;
++    }
++  }
+   if (TouchHeaderBackButton::wasTapped(mappedInput, header) ||
+       mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+     if (reading) {
+@@ -310,7 +328,8 @@ void NewspaperActivity::loop() {
+     }
+     return;
+   }
+-  const Rect action = TouchHeaderBackButton::trailingTouchRect(header);
++  const Rect action = reading ? TouchHeaderBackButton::trailingSlotRect(header, 1)
++                              : TouchHeaderBackButton::trailingTouchRect(header);
+   if (mappedInput.wasTapInRect(action.x, action.y, action.width, action.height)) {
+     if (!reading) {
+       refresh(true);
+@@ -439,9 +458,14 @@ void NewspaperActivity::render(RenderLock&&) {
+   renderer.clearScreen();
+   const Rect header = TouchHeaderBackButton::standardHeaderRect(renderer);
+   if (reading) {
+-    TouchHeaderBackButton::drawCentered(renderer, header, openedSource.c_str());
+-    if (canReload()) TouchHeaderBackButton::drawTrailingIcon(renderer, header, icon_refresh_cw_32);
++    TouchHeaderBackButton::drawCentered(renderer, header, openedSource.c_str(), 2);
++    if (canReload()) {
++      TouchHeaderBackButton::drawTrailingIcon(renderer, header, icon_refresh_cw_32,
++                                              TouchHeaderBackButton::TITLE_VERTICAL_OFFSET, 1);
++    }
++    panel.drawButton(header);
+     pager.draw();
++    panel.draw();
+     renderer.displayBuffer();
+     return;
+   }
+diff --git a/src/activities/util/NewspaperActivity.h b/src/activities/util/NewspaperActivity.h
+index 491639d78..1ab5985c2 100644
+--- a/src/activities/util/NewspaperActivity.h
++++ b/src/activities/util/NewspaperActivity.h
+@@ -3,6 +3,7 @@
+ #include <string>
+ 
+ #include "activities/Activity.h"
++#include "components/ArticlePanel.h"
+ #include "components/TextPager.h"
+ #include "components/themes/BaseTheme.h"
+ #include "network/Newspaper.h"
+@@ -55,6 +56,7 @@ class NewspaperActivity final : public Activity {
+ 
+   Newspaper paper;
+   TextPager pager;
++  ArticlePanel panel{renderer, pager};
+   int tab = 0;  // 0 is the front page
+   int topRow = 0;
+   bool reading = false;
+diff --git a/src/activities/util/WikipediaActivity.cpp b/src/activities/util/WikipediaActivity.cpp
+index 9b16a1448..54d1a1d2c 100644
+--- a/src/activities/util/WikipediaActivity.cpp
++++ b/src/activities/util/WikipediaActivity.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include <ArduinoJson.h>
+ #include <GfxRenderer.h>
++#include <HalStorage.h>
+ #include <I18n.h>
+ #include <Logging.h>
+ #include <WiFi.h>
+@@ -13,6 +14,7 @@
+ 
+ #include "KeyboardEntryActivity.h"
+ #include "MappedInputManager.h"
++#include "activities/settings/FontDownloadActivity.h"
+ #include "activities/network/WifiSelectionActivity.h"
+ #include "components/TouchHeaderBackButton.h"
+ #include "components/UITheme.h"
+@@ -29,6 +31,8 @@ constexpr size_t MAX_SEARCH_BYTES = 32 * 1024;
+ constexpr size_t MAX_ARTICLE_BYTES = 384 * 1024;
+ constexpr int SIDE_MARGIN = 20;
+ constexpr int HIT_HEIGHT = 76;
++constexpr char RECENT_PATH[] = "/.crosspoint/wikipedia.txt";
++constexpr size_t MAX_RECENT_BYTES = 2 * 1024;
+ 
+ std::string apiUrl(const std::string& query) {
+   const char* language = std::strcmp(I18N.getCode(), "EN") == 0 ? "en" : "de";
+@@ -218,15 +222,60 @@ std::string cleanArticle(const char* raw) {
+ 
+ void WikipediaActivity::onEnter() {
+   Activity::onEnter();
+-  askForTerm();
++  loadRecent();
++  if (recent.empty()) {
++    askForTerm();
++  } else {
++    state = State::Recent;
++    requestUpdate();
++  }
+ }
+ 
+ void WikipediaActivity::onExit() {
+   disconnect();
++  panel.close();
+   pager.close();
+   Activity::onExit();
+ }
+ 
++void WikipediaActivity::loadRecent() {
++  recent.clear();
++  std::string text;
++  if (!Storage.exists(RECENT_PATH) || !Storage.readFileToString("WIKI", RECENT_PATH, MAX_RECENT_BYTES, text)) return;
++  for (size_t at = 0; at < text.size() && recent.size() < MAX_RECENT;) {
++    const size_t end = std::min(text.find('\n', at), text.size());
++    if (end > at) recent.push_back(text.substr(at, end - at));
++    at = end + 1;
++  }
++}
++
++void WikipediaActivity::saveRecent() const {
++  String text;
++  for (const auto& entry : recent) {
++    text += entry.c_str();
++    text += '\n';
++  }
++  Storage.mkdir("/.crosspoint");
++  if (!Storage.writeFile(RECENT_PATH, text)) LOG_ERR("WIKI", "Cannot save %s", RECENT_PATH);
++}
++
++void WikipediaActivity::rememberTerm() {
++  if (!recent.empty() && recent.front() == term) return;
++  {
++    RenderLock lock(*this);
++    recent.erase(std::remove(recent.begin(), recent.end(), term), recent.end());
++    recent.insert(recent.begin(), term);
++    if (recent.size() > MAX_RECENT) recent.resize(MAX_RECENT);
++  }
++  saveRecent();
++}
++
++void WikipediaActivity::searchFor(const std::string& text) {
++  const size_t first = text.find_first_not_of(' ');
++  term = text.substr(first, text.find_last_not_of(' ') - first + 1);
++  connectFor(State::Searching);
++}
++
+ void WikipediaActivity::askForTerm() {
+   startActivityForResult(
+       std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_WIKI_PROMPT), "", 80, InputType::Text),
+@@ -242,8 +291,7 @@ void WikipediaActivity::askForTerm() {
+           }
+           return;
+         }
+-        term = entered;
+-        connectFor(State::Searching);
++        searchFor(entered);
+       });
+ }
+ 
+@@ -296,6 +344,7 @@ void WikipediaActivity::runSearch() {
+                       "&gsrsearch=" + encodeQuery(term)),
+              MAX_SEARCH_BYTES, body) ||
+       deserializeJson(doc, body)) {
++    rememberTerm();  // Worth another try later
+     return showMessage(StrId::STR_WIKI_FAILED);
+   }
+   struct Ranked {
+@@ -311,6 +360,7 @@ void WikipediaActivity::runSearch() {
+     if (hit.pageId > 0 && !hit.title.empty()) found.push_back({page["index"] | 999, std::move(hit)});
+   }
+   if (found.empty()) return showMessage(StrId::STR_WIKI_NO_RESULTS);
++  rememberTerm();
+   std::sort(found.begin(), found.end(), [](const Ranked& a, const Ranked& b) { return a.rank < b.rank; });
+   {
+     RenderLock lock(*this);
+@@ -370,6 +420,14 @@ void WikipediaActivity::back() {
+     requestUpdate();
+     return;
+   }
++  if (state != State::Recent && !recent.empty()) {
++    RenderLock lock(*this);
++    state = State::Recent;
++    hits.clear();
++    selected = 0;
++    requestUpdate();
++    return;
++  }
+   finish();
+ }
+ 
+@@ -386,12 +444,30 @@ void WikipediaActivity::loop() {
+   }
+   if (state == State::Input) return;
+ 
++  const bool isArticle = state == State::Article;
++  if (isArticle) {
++    switch (panel.handleInput(mappedInput, headerRect())) {
++      case ArticlePanel::Event::Handled:
++        requestUpdate();
++        return;
++      case ArticlePanel::Event::MoreFonts:
++        startActivityForResult(std::make_unique<FontDownloadActivity>(renderer, mappedInput),
++                               [this](const ActivityResult&) {
++                                 panel.fontsChanged();
++                                 requestUpdate();
++                               });
++        return;
++      case ArticlePanel::Event::None:
++        break;
++    }
++  }
+   if (TouchHeaderBackButton::wasTapped(mappedInput, headerRect()) ||
+       mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+     back();
+     return;
+   }
+-  const Rect search = TouchHeaderBackButton::trailingTouchRect(headerRect());
++  const Rect search = isArticle ? TouchHeaderBackButton::trailingSlotRect(headerRect(), 1)
++                                : TouchHeaderBackButton::trailingTouchRect(headerRect());
+   if (mappedInput.wasTapInRect(search.x, search.y, search.width, search.height)) {
+     if (canRetry()) {
+       connectFor(failed);
+@@ -404,19 +480,38 @@ void WikipediaActivity::loop() {
+   int x = 0;
+   int y = 0;
+   const bool tapped = mappedInput.wasScreenTapped(x, y);
+-  if (state == State::Results) {
+-    for (int i = 0; tapped && i < static_cast<int>(hits.size()); ++i) {
++  if (state == State::Results || state == State::Recent) {
++    const bool isRecent = state == State::Recent;
++    const int count = static_cast<int>(isRecent ? recent.size() : hits.size());
++    const auto open = [&](const int index) {
++      if (isRecent) {
++        searchFor(std::string(recent[index]));
++      } else {
++        openHit(index);
++      }
++    };
++    const Rect clear = clearRect();
++    if (isRecent && mappedInput.wasTapInRect(clear.x, clear.y, clear.width, clear.height)) {
++      {
++        RenderLock lock(*this);
++        recent.clear();
++        state = State::Input;
++      }
++      saveRecent();
++      askForTerm();
++      return;
++    }
++    for (int i = 0; tapped && i < count; ++i) {
+       const Rect row = hitRect(i);
+       if (y >= row.y && y < row.y + row.height) {
+-        openHit(i);
++        open(i);
+         return;
+       }
+     }
+     if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+-      openHit(selected);
++      open(selected);
+       return;
+     }
+-    const int count = static_cast<int>(hits.size());
+     buttonNavigator.onNext([this, count] {
+       selected = ButtonNavigator::nextIndex(selected, count);
+       requestUpdate();
+@@ -457,12 +552,20 @@ Rect WikipediaActivity::hitRect(const int index) const {
+   return Rect{SIDE_MARGIN, contentTop() + index * HIT_HEIGHT, renderer.getScreenWidth() - 2 * SIDE_MARGIN, HIT_HEIGHT};
+ }
+ 
++Rect WikipediaActivity::clearRect() const {
++  constexpr int HEIGHT = 48;
++  return Rect{renderer.getScreenWidth() / 4, renderer.getScreenHeight() - HEIGHT, renderer.getScreenWidth() / 2, HEIGHT};
++}
++
+ void WikipediaActivity::render(RenderLock&&) {
+   if (state == State::Input) return;
+   renderer.clearScreen();
+   const Rect header = headerRect();
+-  TouchHeaderBackButton::drawCentered(renderer, header, "Wikipedia");
+-  TouchHeaderBackButton::drawTrailingIcon(renderer, header, canRetry() ? icon_refresh_cw_32 : icon_search_32);
++  TouchHeaderBackButton::drawCentered(renderer, header, state == State::Recent ? tr(STR_WIKI_RECENT) : "Wikipedia",
++                                      state == State::Article ? 2 : 1);
++  TouchHeaderBackButton::drawTrailingIcon(renderer, header, canRetry() ? icon_refresh_cw_32 : icon_search_32,
++                                          TouchHeaderBackButton::TITLE_VERTICAL_OFFSET, state == State::Article ? 1 : 0);
++  if (state == State::Article) panel.drawButton(header);
+ 
+   const int width = renderer.getScreenWidth() - 2 * SIDE_MARGIN;
+   switch (state) {
+@@ -475,6 +578,21 @@ void WikipediaActivity::render(RenderLock&&) {
+     case State::Message:
+       renderer.drawCenteredText(UI_12_FONT_ID, renderer.getScreenHeight() / 2, I18N.get(messageId));
+       break;
++    case State::Recent: {
++      const int textH = renderer.getLineHeight(UI_12_FONT_ID);
++      for (int i = 0; i < static_cast<int>(recent.size()); ++i) {
++        const Rect row = hitRect(i);
++        renderer.drawText(UI_12_FONT_ID, row.x, row.y + (row.height - textH) / 2,
++                          renderer.truncatedText(UI_12_FONT_ID, recent[i].c_str(), width).c_str());
++        renderer.drawLine(row.x, row.y + row.height - 1, row.x + row.width - 1, row.y + row.height - 1);
++        if (!mappedInput.hasTouch() && i == selected) renderer.fillRect(row.x - 10, row.y + 8, 4, row.height - 16);
++      }
++      const Rect clear = clearRect();
++      const char* label = tr(STR_WIKI_CLEAR);
++      renderer.drawText(SMALL_FONT_ID, clear.x + (clear.width - renderer.getTextWidth(SMALL_FONT_ID, label)) / 2,
++                        clear.y + (clear.height - renderer.getLineHeight(SMALL_FONT_ID)) / 2, label);
++      break;
++    }
+     case State::Results:
+       for (int i = 0; i < static_cast<int>(hits.size()); ++i) {
+         const Rect row = hitRect(i);
+@@ -497,6 +615,7 @@ void WikipediaActivity::render(RenderLock&&) {
+       break;
+     case State::Article:
+       pager.draw();
++      panel.draw();
+       break;
+     case State::Input:
+       break;
+diff --git a/src/activities/util/WikipediaActivity.h b/src/activities/util/WikipediaActivity.h
+index 3db614830..b5ae92e9e 100644
+--- a/src/activities/util/WikipediaActivity.h
++++ b/src/activities/util/WikipediaActivity.h
+@@ -7,6 +7,7 @@
+ #include <vector>
+ 
+ #include "activities/Activity.h"
++#include "components/ArticlePanel.h"
+ #include "components/TextPager.h"
+ #include "components/TouchHeaderBackButton.h"
+ #include "util/ButtonNavigator.h"
+@@ -24,7 +25,7 @@ class WikipediaActivity final : public Activity {
+   void render(RenderLock&&) override;
+ 
+  private:
+-  enum class State : uint8_t { Input, Searching, Results, Loading, Article, Message };
++  enum class State : uint8_t { Input, Recent, Searching, Results, Loading, Article, Message };
+ 
+   struct Hit {
+     std::string title;
+@@ -32,8 +33,15 @@ class WikipediaActivity final : public Activity {
+     int64_t pageId = 0;
+   };
+   static constexpr int MAX_HITS = 8;
++  static constexpr int MAX_RECENT = 8;
+ 
+   void askForTerm();
++  void searchFor(const std::string& text);
++  void loadRecent();
++  void saveRecent() const;
++  // Puts the running search on top of the last ones.
++  void rememberTerm();
++  Rect clearRect() const;
+   // Runs state's request once a connection exists, asking for a network if needed.
+   void connectFor(State next);
+   void disconnect();
+@@ -55,11 +63,13 @@ class WikipediaActivity final : public Activity {
+   bool ownsConnection = false;
+   bool requestPending = false;
+   std::string term;
++  std::vector<std::string> recent;  // Newest first
+   std::vector<Hit> hits;
+   int selected = 0;
+   StrId messageId = StrId::STR_WIKI_FAILED;
+   State failed = State::Searching;  // The request that showed the message
+ 
+   TextPager pager;
++  ArticlePanel panel{renderer, pager};
+   ButtonNavigator buttonNavigator;
+ };
+diff --git a/src/components/ArticlePanel.cpp b/src/components/ArticlePanel.cpp
+new file mode 100644
+index 000000000..694ff077c
+--- /dev/null
++++ b/src/components/ArticlePanel.cpp
+@@ -0,0 +1,207 @@
++#include "ArticlePanel.h"
++
++#include <GfxRenderer.h>
++#include <HalFrontlight.h>
++#include <I18n.h>
++
++#include <algorithm>
++
++#include "CrossPointSettings.h"
++#include "InfoPage.h"
++#include "MappedInputManager.h"
++#include "SdCardFontSystem.h"
++#include "TouchHeaderBackButton.h"
++#include "activities/Activity.h"
++#include "activities/ActivityManager.h"
++#include "activities/RenderLock.h"
++#include "fontIds.h"
++#include "util/ArticleStyle.h"
++
++namespace {
++constexpr int ROW_HEIGHT = 56;
++constexpr int MORE_HEIGHT = 48;
++constexpr int PADDING = 8;
++constexpr int SIDE = 24;
++constexpr int BUTTON_WIDTH = 64;
++constexpr int SPACING_STEP = 10;
++constexpr int LIGHT_STEP = 10;
++
++bool contains(const Rect& rect, const int x, const int y) {
++  return x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
++}
++}  // namespace
++
++void ArticlePanel::readFonts() {
++  fonts = {ArticleStyle::SANS, ArticleStyle::SERIF};
++  sdFontSystem.refreshIfDirty();
++  for (const auto& family : sdFontSystem.registry().getFamilies()) {
++    // The browser offers the built-in ones, too.
++    if (std::find(fonts.begin(), fonts.end(), family.name) == fonts.end()) fonts.push_back(family.name);
++  }
++}
++
++void ArticlePanel::show() {
++  RenderLock lock;
++  readFonts();
++  rows = {Row::Font, Row::Size, Row::Spacing};
++  if (Frontlight.present()) {
++    rows.push_back(Row::Brightness);
++    if (Frontlight.hasColorTemperature()) rows.push_back(Row::Warmth);
++  }
++  open = true;
++}
++
++void ArticlePanel::fontsChanged() {
++  RenderLock lock;
++  sdFontSystem.markRegistryDirty();
++  readFonts();
++  pager.restyle();
++}
++
++void ArticlePanel::close() {
++  if (!open) return;
++  {
++    RenderLock lock;
++    open = false;
++    pager.repaginate();
++  }
++  if (lightChanged) {
++    lightChanged = false;
++    activityManager.persistGlobalSettings();
++  }
++}
++
++Rect ArticlePanel::sheet() const {
++  const int height = 2 * PADDING + static_cast<int>(rows.size()) * ROW_HEIGHT + MORE_HEIGHT;
++  return Rect{0, renderer.getScreenHeight() - height, renderer.getScreenWidth(), height};
++}
++
++// The part with the two buttons and the value between them.
++Rect ArticlePanel::rowRect(const size_t index) const {
++  const Rect area = sheet();
++  const int left = area.width * 2 / 5;
++  return Rect{left, area.y + PADDING + static_cast<int>(index) * ROW_HEIGHT, area.width - left - SIDE / 2, ROW_HEIGHT};
++}
++
++void ArticlePanel::change(const Row row, const int direction) {
++  auto& style = ArticleStyle::shared();
++  const auto stepped = [&](const int value, const int step, const int low, const int high) {
++    return static_cast<uint8_t>(std::clamp(value + direction * step, low, high));
++  };
++  switch (row) {
++    case Row::Font: {
++      const auto current = std::find(fonts.begin(), fonts.end(), style.family);
++      const int count = static_cast<int>(fonts.size());
++      const int index = current == fonts.end() ? 0 : static_cast<int>(current - fonts.begin()) + direction;
++      style.family = fonts[(index + count) % count];
++      break;
++    }
++    case Row::Size:
++      style.size = sdFontSystem.nextSize(style.isBuiltin() ? "" : style.family.c_str(), style.size, direction,
++                                         ArticleStyle::MIN_SIZE, ArticleStyle::MAX_SIZE);
++      break;
++    case Row::Spacing:
++      style.spacing = stepped(style.spacing, SPACING_STEP, ArticleStyle::MIN_SPACING, ArticleStyle::MAX_SPACING);
++      break;
++    case Row::Brightness:
++      if (Frontlight.isOn() || direction < 0) {
++        Frontlight.setBrightness(stepped(Frontlight.brightness(), LIGHT_STEP, 0, 100));
++      }
++      Frontlight.setOn(Frontlight.brightness() > 0 && (Frontlight.isOn() || direction > 0));
++      SETTINGS.frontlightBrightness = Frontlight.brightness();
++      SETTINGS.frontlightOn = Frontlight.isOn() ? 1 : 0;
++      lightChanged = true;
++      return;
++    case Row::Warmth:
++      Frontlight.setWarmth(stepped(Frontlight.warmth(), LIGHT_STEP, 0, 100));
++      SETTINGS.frontlightWarmth = Frontlight.warmth();
++      lightChanged = true;
++      return;
++  }
++  style.save();
++  pager.restyle();
++}
++
++ArticlePanel::Event ArticlePanel::handleInput(const MappedInputManager& input, const Rect& header) {
++  const Rect button = TouchHeaderBackButton::trailingSlotRect(header, 0);
++  int x = 0;
++  int y = 0;
++  const bool tapped = input.wasScreenTapped(x, y);
++  if (!open) {
++    if (!tapped || !contains(button, x, y)) return Event::None;
++    show();
++    return Event::Handled;
++  }
++  if (input.wasReleased(MappedInputManager::Button::Back)) {
++    close();
++    return Event::Handled;
++  }
++  // Nothing else may react while the sheet is open.
++  if (!tapped) return input.wasSwipe() == MappedInputManager::SwipeDir::None ? Event::None : Event::Handled;
++  const Rect area = sheet();
++  if (!contains(area, x, y)) {
++    close();
++    return Event::Handled;
++  }
++  for (size_t i = 0; i < rows.size(); ++i) {
++    const Rect row = rowRect(i);
++    if (!contains(row, x, y)) continue;
++    RenderLock lock;
++    change(rows[i], x < row.x + row.width / 2 ? -1 : 1);
++    return Event::Handled;
++  }
++  return y >= area.y + area.height - PADDING - MORE_HEIGHT ? Event::MoreFonts : Event::Handled;
++}
++
++std::string ArticlePanel::valueOf(const Row row) const {
++  const auto& style = ArticleStyle::shared();
++  switch (row) {
++    case Row::Font:
++      return style.family;
++    case Row::Size:
++      return std::to_string(style.size);
++    case Row::Spacing:
++      return std::to_string(style.spacing) + " %";
++    case Row::Brightness:
++      return Frontlight.isOn() ? std::to_string(Frontlight.brightness()) + " %" : tr(STR_ARTICLE_LIGHT_OFF);
++    case Row::Warmth:
++      return std::to_string(Frontlight.warmth()) + " %";
++  }
++  return "";
++}
++
++void ArticlePanel::drawButton(const Rect& header) const {
++  const Rect button = TouchHeaderBackButton::trailingSlotRect(header, 0);
++  const int y = TouchHeaderBackButton::trailingCenterY(header) - renderer.getLineHeight(UI_12_FONT_ID) / 2;
++  InfoPage::drawCentered(renderer, UI_12_FONT_ID, button.x, button.width, y, "Aa", true);
++}
++
++void ArticlePanel::draw() const {
++  if (!open) return;
++  static constexpr StrId LABELS[] = {StrId::STR_ARTICLE_FONT, StrId::STR_ARTICLE_SIZE, StrId::STR_LINE_SPACING,
++                                     StrId::STR_BRIGHTNESS, StrId::STR_WARMTH};
++  const Rect area = sheet();
++  renderer.fillRect(area.x, area.y, area.width, area.height, false);
++  renderer.drawLine(area.x, area.y, area.x + area.width - 1, area.y, 3, true);
++  const int textH = renderer.getLineHeight(UI_10_FONT_ID);
++  const int signH = renderer.getLineHeight(UI_12_FONT_ID);
++  for (size_t i = 0; i < rows.size(); ++i) {
++    const Rect row = rowRect(i);
++    const int textY = row.y + (row.height - textH) / 2;
++    const int signY = row.y + (row.height - signH) / 2;
++    const bool isFont = rows[i] == Row::Font;
++    if (i > 0) InfoPage::drawDottedRow(renderer, SIDE, row.y, area.width - 2 * SIDE);
++    renderer.drawText(UI_10_FONT_ID, SIDE, textY, I18N.get(LABELS[static_cast<int>(rows[i])]));
++    InfoPage::drawCentered(renderer, UI_12_FONT_ID, row.x, BUTTON_WIDTH, signY, isFont ? "‹" : "–", true);
++    InfoPage::drawCentered(renderer, UI_12_FONT_ID, row.x + row.width - BUTTON_WIDTH, BUTTON_WIDTH, signY,
++                           isFont ? "›" : "+", true);
++    const int valueW = row.width - 2 * BUTTON_WIDTH;
++    InfoPage::drawCentered(
++        renderer, UI_10_FONT_ID, row.x + BUTTON_WIDTH, valueW, textY,
++        renderer.truncatedText(UI_10_FONT_ID, valueOf(rows[i]).c_str(), valueW, EpdFontFamily::BOLD).c_str(), true);
++  }
++  const int moreY = area.y + area.height - PADDING - MORE_HEIGHT;
++  InfoPage::drawDottedRow(renderer, SIDE, moreY, area.width - 2 * SIDE);
++  InfoPage::drawCentered(renderer, UI_10_FONT_ID, 0, area.width, moreY + (MORE_HEIGHT - textH) / 2,
++                         tr(STR_ARTICLE_MORE_FONTS), false);
++}
+diff --git a/src/components/ArticlePanel.h b/src/components/ArticlePanel.h
+new file mode 100644
+index 000000000..e372064b6
+--- /dev/null
++++ b/src/components/ArticlePanel.h
+@@ -0,0 +1,48 @@
++#pragma once
++
++#include <string>
++#include <vector>
++
++#include "TextPager.h"
++#include "themes/BaseTheme.h"
++
++class MappedInputManager;
++
++// Sheet below an open article: typeface, size, line spacing and the light. The
++// article above follows every change at once. Opened with "Aa" in the header.
++class ArticlePanel {
++ public:
++  enum class Event : uint8_t {
++    None,      // Not for the panel
++    Handled,   // Repaint
++    MoreFonts  // Open the font browser, then call fontsChanged()
++  };
++
++  ArticlePanel(GfxRenderer& renderer, TextPager& pager) : renderer(renderer), pager(pager) {}
++
++  bool isOpen() const { return open; }
++  // Call while an article is shown, before any other input.
++  Event handleInput(const MappedInputManager& input, const Rect& header);
++  void fontsChanged();
++  // Call when the article or the page is left.
++  void close();
++  void drawButton(const Rect& header) const;
++  void draw() const;
++
++ private:
++  enum class Row : uint8_t { Font, Size, Spacing, Brightness, Warmth };
++
++  void show();
++  void readFonts();
++  Rect sheet() const;
++  Rect rowRect(size_t index) const;
++  void change(Row row, int direction);
++  std::string valueOf(Row row) const;
++
++  GfxRenderer& renderer;
++  TextPager& pager;
++  bool open = false;
++  bool lightChanged = false;
++  std::vector<Row> rows;
++  std::vector<std::string> fonts;
++};
+diff --git a/src/components/TextPager.cpp b/src/components/TextPager.cpp
+index d17520eeb..d8601fcca 100644
+--- a/src/components/TextPager.cpp
++++ b/src/components/TextPager.cpp
+@@ -11,8 +11,9 @@
+ #include <cstring>
+ 
+ #include "CrossPointSettings.h"
+-#include "ReaderFontSizeStep.h"
++#include "SdCardFontSystem.h"
+ #include "fontIds.h"
++#include "util/ArticleStyle.h"
+ #include "util/TextMarks.h"
+ #if CROSSINK_SCALABLE_FONTS
+ #include <ScalableBuiltins.h>
+@@ -20,6 +21,7 @@
+ 
+ namespace {
+ constexpr int SIDE_MARGIN = 24;
++constexpr int TITLE_EXTRA = 4;  // Points
+ constexpr int FOOTER_HEIGHT = 40;
+ constexpr int ITEM_INDENT = 20;
+ constexpr int QUOTE_INDENT = 18;
+@@ -83,20 +85,30 @@ std::string TextPager::headingText(const std::string& line, const int level) {
+   return first == std::string::npos ? "" : text.substr(first, text.find_last_not_of(' ') - first + 1);
+ }
+ 
+-// The typeface and size of the books, with a larger cut for the title.
++// A larger cut for the title.
+ void TextPager::chooseFonts() {
++  const auto& style = ArticleStyle::shared();
++  bodyFont = titleFont = 0;
++  if (!style.isBuiltin()) {
++    const auto active = sdFontSystem.activateDictionaryFont(renderer, style.family.c_str(), style.size);
++    if (active.usingDictionaryFont) {
++      bodyFont = active.fontId;
++      titleFont = sdFontSystem.largerFont(renderer, style.family.c_str(), style.size + TITLE_EXTRA);
++      if (titleFont == 0) titleFont = bodyFont;
++    }
++  }
+ #if CROSSINK_SCALABLE_FONTS
+-  // With an own font from the SD card the serif face comes closest to a paper.
+-  const unsigned family = SETTINGS.fontFamily == CrossPointSettings::BITTER || SETTINGS.sdFontFamilyName[0] ? 1 : 0;
+-  const uint8_t points = std::clamp<uint8_t>(closestBuiltinReaderPointSize(SETTINGS.readerFontPointSize), 10, 18);
+-  ensureScalableBuiltinFamily(renderer, family);
+-  bodyFont = scalableBuiltinReaderFontId(family, points);
+-  titleFont = scalableBuiltinReaderFontId(family, points + 4);
++  if (bodyFont == 0) {
++    // Without the typeface from the SD card the serif face comes closest to a paper.
++    const unsigned family = style.family == ArticleStyle::SANS ? 0 : 1;
++    ensureScalableBuiltinFamily(renderer, family);
++    bodyFont = scalableBuiltinReaderFontId(family, style.size);
++    titleFont = scalableBuiltinReaderFontId(family, style.size + TITLE_EXTRA);
++  }
+ #else
+-  bodyFont = SETTINGS.getBuiltInReaderFontId();
+-  titleFont = bodyFont;
++  if (bodyFont == 0) bodyFont = titleFont = SETTINGS.getBuiltInReaderFontId();
+ #endif
+-  lineHeight = static_cast<int>(renderer.getLineHeight(bodyFont) * std::max(1.0f, SETTINGS.getReaderLineCompression()));
++  lineHeight = renderer.getLineHeight(bodyFont) * style.spacing / 100;
+ }
+ 
+ TextPager::Look TextPager::lookOf(const Kind kind) const {
+@@ -268,16 +280,39 @@ size_t TextPager::layoutPage(const size_t start) {
+ void TextPager::open(std::string value, const int contentTop) {
+   text = std::move(value);
+   top = contentTop;
++  if (ArticleStyle::shared().family.empty()) ArticleStyle::shared().load();
+   chooseFonts();
+-  pageCount = 0;
+-  if (text.size() <= COUNTED_TEXT) {
+-    for (size_t at = 0; at < text.size(); ++pageCount) at = layoutPage(at);
+-  }
++  countPages();
+   pageStarts.assign(1, 0);
+   nextStart = layoutPage(0);
+   clock.showPage(false);
+ }
+ 
++void TextPager::countPages() {
++  pageCount = 0;
++  if (text.size() > COUNTED_TEXT) return;
++  for (size_t at = 0; at < text.size(); ++pageCount) at = layoutPage(at);
++}
++
++void TextPager::restyle() {
++  if (pageStarts.empty()) return;
++  chooseFonts();
++  nextStart = layoutPage(pageStarts.back());
++}
++
++void TextPager::repaginate() {
++  if (pageStarts.empty()) return;
++  const size_t shown = pageStarts.back();
++  countPages();
++  // The page that now holds the word that was at the top.
++  pageStarts.assign(1, 0);
++  nextStart = layoutPage(0);
++  while (nextStart <= shown && nextStart < text.size()) {
++    pageStarts.push_back(nextStart);
++    nextStart = layoutPage(nextStart);
++  }
++}
++
+ void TextPager::clear() {
+   clock.pause();
+   text.clear();
+@@ -289,6 +324,7 @@ void TextPager::clear() {
+ void TextPager::close() {
+   clear();
+   clock.stop();
++  sdFontSystem.releaseLoadedFont(renderer);  // The books load theirs again
+ }
+ 
+ bool TextPager::next() {
+diff --git a/src/components/TextPager.h b/src/components/TextPager.h
+index bfce6ff68..1f2912142 100644
+--- a/src/components/TextPager.h
++++ b/src/components/TextPager.h
+@@ -7,7 +7,7 @@
+ 
+ #include "util/ReadingClock.h"
+ 
+-// Shows an article page by page in the typeface of the books. One line of the
++// Shows an article page by page, set as ArticleStyle says. One line of the
+ // text is one paragraph, "== Title ==" a heading, "• " a list item; for the
+ // other kinds see util/TextMarks.h. The time it is open counts as reading.
+ class TextPager {
+@@ -23,6 +23,10 @@ class TextPager {
+   bool next();
+   bool previous();
+   void draw() const;
++  // After a change of ArticleStyle: sets the shown page anew from its first word.
++  void restyle();
++  // Call when the changes are done: counts the pages again.
++  void repaginate();
+ 
+   // 2 for "== Title ==", 3 for "=== Title ===", 0 for ordinary text.
+   static int headingLevel(const std::string& line);
+@@ -48,6 +52,7 @@ class TextPager {
+   int gapBefore(Kind kind, Kind previous) const;
+   // Lays out one page from a byte offset; returns where the next one starts.
+   size_t layoutPage(size_t start);
++  void countPages();
+   // Takes the words that fit from paragraph[at...]; moves at behind them.
+   std::string takeLine(const std::string& paragraph, size_t& at, const Look& look, int width) const;
+ 
+diff --git a/src/components/TouchHeaderBackButton.cpp b/src/components/TouchHeaderBackButton.cpp
+index 122f599ad..11b8e228a 100644
+--- a/src/components/TouchHeaderBackButton.cpp
++++ b/src/components/TouchHeaderBackButton.cpp
+@@ -22,6 +22,7 @@ namespace {
+ constexpr int actionSize = 52;
+ constexpr int touchSize = 80;
+ constexpr int titleGap = 8;
++constexpr int slotWidth = 56;
+ constexpr int defaultRightReserve = 52;
+ 
+ // uiThemeTokens builds ~1.5 KiB of tokens just to return this small style.
+@@ -130,8 +131,10 @@ void drawAligned(const GfxRenderer& renderer, fui::GfxRendererTarget& target, co
+   titleStyle.align = align;
+   titleStyle.maxLines = 1;
+   const int reservedRight = rightReserve > 0 ? rightReserve : defaultRightReserve;
+-  const int titleWidth = std::max(0, header.x + header.width - reservedRight - back.titleX);
+-  target.text(fui::Rect{static_cast<int16_t>(back.titleX), static_cast<int16_t>(back.iconRect.y),
++  // A centred title keeps the same distance from both edges.
++  const int titleX = align == fui::TextAlign::Center ? header.x + reservedRight : back.titleX;
++  const int titleWidth = std::max(0, header.x + header.width - reservedRight - titleX);
++  target.text(fui::Rect{static_cast<int16_t>(titleX), static_cast<int16_t>(back.iconRect.y),
+                         static_cast<int16_t>(titleWidth), static_cast<int16_t>(back.iconRect.height)},
+               title, titleStyle);
+ 
+@@ -149,9 +152,9 @@ void draw(const GfxRenderer& renderer, fui::GfxRendererTarget& target, const Rec
+               fui::TextAlign::Left);
+ }
+ 
+-void drawCentered(GfxRenderer& renderer, const Rect& header, const char* title) {
++void drawCentered(GfxRenderer& renderer, const Rect& header, const char* title, const int trailingSlots) {
+   auto target = makeUiTarget(renderer);
+-  drawAligned(renderer, target, header, title, false, layout(header).titleX - header.x, nullptr, TITLE_VERTICAL_OFFSET,
++  drawAligned(renderer, target, header, title, false, layout(header).titleX - header.x + (trailingSlots - 1) * slotWidth, nullptr, TITLE_VERTICAL_OFFSET,
+               true, fui::TextAlign::Center);
+ }
+ 
+@@ -175,10 +178,11 @@ void drawCompact(GfxRenderer& renderer, const char* title, const bool readerCont
+ 
+ const int TRAILING_ACTION_RESERVE = actionSize + titleGap;
+ 
+-void drawTrailingIcon(GfxRenderer& renderer, const Rect& header, const freeink::Icon& icon, const int verticalOffset) {
++void drawTrailingIcon(GfxRenderer& renderer, const Rect& header, const freeink::Icon& icon, const int verticalOffset,
++                      const int slot) {
+   Layout back = layout(header);
+   back.iconRect.y += effectiveVerticalOffset(back, header, verticalOffset);
+-  const int x = header.x + header.width - back.iconRect.width + (back.iconRect.width - icon.w) / 2;
++  const int x = header.x + header.width - back.iconRect.width + (back.iconRect.width - icon.w) / 2 - slot * slotWidth;
+   const int y = back.iconRect.y + (back.iconRect.height - icon.h) / 2;
+   auto target = makeUiTarget(renderer);
+   target.bitmap(fui::Rect{static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<int16_t>(icon.w),
+@@ -186,6 +190,16 @@ void drawTrailingIcon(GfxRenderer& renderer, const Rect& header, const freeink::
+                 fui::bitmapFromIcon(icon), fui::BitmapMode::Center);
+ }
+ 
++Rect trailingSlotRect(const Rect& header, const int slot) {
++  const Rect touch = layout(header).touchRect;
++  return Rect{header.x + header.width - (slot + 1) * slotWidth, touch.y, slotWidth, touch.height};
++}
++
++int trailingCenterY(const Rect& header) {
++  const Layout back = layout(header);
++  return back.iconRect.y + effectiveVerticalOffset(back, header, TITLE_VERTICAL_OFFSET) + back.iconRect.height / 2;
++}
++
+ Rect trailingTouchRect(const Rect& header) {
+   const Rect touch = layout(header).touchRect;
+   return Rect{header.x + header.width - (touch.x - header.x) - touch.width, touch.y, touch.width, touch.height};
+diff --git a/src/components/TouchHeaderBackButton.h b/src/components/TouchHeaderBackButton.h
+index 4b8067336..df129f7bb 100644
+--- a/src/components/TouchHeaderBackButton.h
++++ b/src/components/TouchHeaderBackButton.h
+@@ -37,7 +37,7 @@ void draw(const GfxRenderer& renderer, freeink::ui::GfxRendererTarget& target, c
+           bool readerContext, int rightReserve = 0, const char* subtitle = nullptr,
+           int verticalOffset = TITLE_VERTICAL_OFFSET, bool showStatus = true);
+ // The title stands in the middle, equally clear of Back and of a trailing action.
+-void drawCentered(GfxRenderer& renderer, const Rect& header, const char* title);
++void drawCentered(GfxRenderer& renderer, const Rect& header, const char* title, int trailingSlots = 1);
+ // minRightReserve keeps the title clear of a trailing action (see TRAILING_ACTION_RESERVE).
+ void drawCompact(GfxRenderer& renderer, const char* title, bool readerContext = false, bool showDate = false,
+                  int verticalOffset = TITLE_VERTICAL_OFFSET, int minRightReserve = 0);
+@@ -46,7 +46,10 @@ void drawCompact(GfxRenderer& renderer, const char* title, bool readerContext =
+ // on the right edge of the back button's row.
+ extern const int TRAILING_ACTION_RESERVE;
+ void drawTrailingIcon(GfxRenderer& renderer, const Rect& header, const freeink::Icon& icon,
+-                      int verticalOffset = TITLE_VERTICAL_OFFSET);
++                      int verticalOffset = TITLE_VERTICAL_OFFSET, int slot = 0);
++// Pages with two actions: slot 0 is the one at the edge.
++Rect trailingSlotRect(const Rect& header, int slot);
++int trailingCenterY(const Rect& header);
+ Rect trailingTouchRect(const Rect& header);
+ 
+ }  // namespace TouchHeaderBackButton
+diff --git a/src/util/ArticleStyle.cpp b/src/util/ArticleStyle.cpp
+new file mode 100644
+index 000000000..93c74474e
+--- /dev/null
++++ b/src/util/ArticleStyle.cpp
+@@ -0,0 +1,45 @@
++#include "ArticleStyle.h"
++
++#include <ArduinoJson.h>
++#include <HalStorage.h>
++#include <Logging.h>
++
++#include <algorithm>
++
++#include "CrossPointSettings.h"
++
++namespace {
++constexpr char PATH[] = "/.crosspoint/artikel.json";
++}
++
++ArticleStyle& ArticleStyle::shared() {
++  static ArticleStyle style;
++  return style;
++}
++
++void ArticleStyle::load() {
++  const bool sdFont = SETTINGS.sdFontFamilyName[0] != '\0';
++  family = sdFont ? SETTINGS.sdFontFamilyName : SETTINGS.fontFamily == CrossPointSettings::BITTER ? SERIF : SANS;
++  int points = SETTINGS.readerFontPointSize;
++  int percent = std::max<int>(100, SETTINGS.lineHeightPercent);
++  std::string raw;
++  JsonDocument doc;
++  if (Storage.exists(PATH) && Storage.readFileToString("STYLE", PATH, 512, raw) && !deserializeJson(doc, raw)) {
++    family = doc["font"] | family;
++    points = doc["size"] | points;
++    percent = doc["spacing"] | percent;
++  }
++  size = static_cast<uint8_t>(std::clamp(points, MIN_SIZE, MAX_SIZE));
++  spacing = static_cast<uint8_t>(std::clamp(percent, MIN_SPACING, MAX_SPACING));
++}
++
++void ArticleStyle::save() const {
++  JsonDocument doc;
++  doc["font"] = family;
++  doc["size"] = size;
++  doc["spacing"] = spacing;
++  String text;
++  serializeJson(doc, text);
++  Storage.mkdir("/.crosspoint");
++  if (!Storage.writeFile(PATH, text)) LOG_ERR("STYLE", "Cannot save %s", PATH);
++}
+diff --git a/src/util/ArticleStyle.h b/src/util/ArticleStyle.h
+new file mode 100644
+index 000000000..c9185ae4e
+--- /dev/null
++++ b/src/util/ArticleStyle.h
+@@ -0,0 +1,26 @@
++#pragma once
++
++#include <cstdint>
++#include <string>
++
++// How articles of the newspaper, the Eintracht pages and Wikipedia are set.
++// Independent of the books, kept on the SD card. Until it is changed for the
++// first time it follows the typeface of the books.
++struct ArticleStyle {
++  static constexpr int MIN_SIZE = 10;
++  static constexpr int MAX_SIZE = 22;
++  static constexpr int MIN_SPACING = 70;  // Percent
++  static constexpr int MAX_SPACING = 160;
++  // The families built into the firmware; any other name is one on the SD card.
++  static constexpr char SANS[] = "Lexend Deca";
++  static constexpr char SERIF[] = "Bitter";
++
++  std::string family;
++  uint8_t size = 14;
++  uint8_t spacing = 100;
++
++  static ArticleStyle& shared();
++  bool isBuiltin() const { return family == SANS || family == SERIF; }
++  void load();
++  void save() const;
++};
+-- 
+2.43.0
+

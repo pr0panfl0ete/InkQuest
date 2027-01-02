@@ -1,0 +1,1261 @@
+From e074c17824fe1d3b280a10a0c3e3710d14da88e3 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 20:09:10 +0100
+Subject: [PATCH] Artikel: schoenerer Satz mit Silbentrennung, zaehlen als
+ Lesezeit, mehr ganze Texte, Globus fuer Wikipedia
+
+---
+ lib/I18n/translations/english.yaml        |   6 +-
+ lib/I18n/translations/german.yaml         |   6 +-
+ src/activities/home/HomeActivity.cpp      |  24 +-
+ src/activities/home/HomeActivity.h        |   1 +
+ src/activities/util/FootballActivity.cpp  |   6 +-
+ src/activities/util/NewspaperActivity.cpp |  57 ++--
+ src/activities/util/NewspaperActivity.h   |   5 +-
+ src/activities/util/WikipediaActivity.cpp |   9 +-
+ src/components/CoverGridHomeUi.cpp        |   3 +-
+ src/components/TextPager.cpp              | 310 ++++++++++++++++++----
+ src/components/TextPager.h                |  29 +-
+ src/components/icons/globeIcon.h          |  17 ++
+ src/network/ArticleReader.cpp             | 103 +++++--
+ src/network/ArticleReader.h               |  12 +-
+ src/network/FeedReader.cpp                |  10 +-
+ src/network/Newspaper.cpp                 |  11 +-
+ src/network/Newspaper.h                   |   6 +-
+ src/util/ReadingClock.cpp                 |  62 +++++
+ src/util/ReadingClock.h                   |  28 ++
+ src/util/TextMarks.h                      |  10 +
+ 20 files changed, 584 insertions(+), 131 deletions(-)
+ create mode 100644 src/components/icons/globeIcon.h
+ create mode 100644 src/util/ReadingClock.cpp
+ create mode 100644 src/util/ReadingClock.h
+ create mode 100644 src/util/TextMarks.h
+
+diff --git a/lib/I18n/translations/english.yaml b/lib/I18n/translations/english.yaml
+index a1d700f10..98074e817 100644
+--- a/lib/I18n/translations/english.yaml
++++ b/lib/I18n/translations/english.yaml
+@@ -581,10 +581,12 @@ STR_NEWSPAPER: "News"
+ STR_NEWS_FRONT: "Today"
+ STR_NEWS_PROGRESS: "Loading %d of %d …"
+ STR_NEWS_LOADING_ARTICLE: "Loading the whole article …"
+-STR_NEWS_EXCERPT_ONLY: "Only the excerpt is available from this source."
++STR_NEWS_EXCERPT_ONLY: "The page has no further text."
++STR_NEWS_PAID: "Paid article – only this excerpt is free."
++STR_NEWS_REFUSED: "The site does not hand out the article (status %d)."
++STR_NEWS_NOT_LOADED: "The whole article could not be loaded right now."
+ STR_NEWS_MISSING: "Without %s"
+ STR_NEWS_SECTION_EMPTY: "No current articles"
+-STR_NEWS_FROM: "Source: %s"
+ STR_NEWS_AS_OF: "As of %s"
+ STR_TEAM_FIXTURES: "Fixtures"
+ STR_TEAM_TABLE: "Table"
+diff --git a/lib/I18n/translations/german.yaml b/lib/I18n/translations/german.yaml
+index 1370cc625..b8d615b3c 100644
+--- a/lib/I18n/translations/german.yaml
++++ b/lib/I18n/translations/german.yaml
+@@ -479,10 +479,12 @@ STR_NEWSPAPER: "Zeitung"
+ STR_NEWS_FRONT: "Heute"
+ STR_NEWS_PROGRESS: "Lade %d von %d …"
+ STR_NEWS_LOADING_ARTICLE: "Ganzer Artikel wird geladen …"
+-STR_NEWS_EXCERPT_ONLY: "Von dieser Quelle gibt es hier nur den Anriss."
++STR_NEWS_EXCERPT_ONLY: "Auf der Seite steht kein weiterer Text."
++STR_NEWS_PAID: "Bezahlartikel – frei ist nur dieser Anriss."
++STR_NEWS_REFUSED: "Die Seite gibt den Artikel nicht heraus (Meldung %d)."
++STR_NEWS_NOT_LOADED: "Der ganze Artikel ließ sich gerade nicht laden."
+ STR_NEWS_MISSING: "Ohne %s"
+ STR_NEWS_SECTION_EMPTY: "Keine aktuellen Meldungen"
+-STR_NEWS_FROM: "Quelle: %s"
+ STR_NEWS_AS_OF: "Stand %s"
+ STR_TEAM_FIXTURES: "Spielplan"
+ STR_TEAM_TABLE: "Tabelle"
+diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
+index 07349993d..d2946fc96 100644
+--- a/src/activities/home/HomeActivity.cpp
++++ b/src/activities/home/HomeActivity.cpp
+@@ -1573,15 +1573,21 @@ void HomeActivity::showBookActionMenu(const int index) {
+   });
+ }
+ 
++// Articles count as reading, so the statistics may have grown.
++void HomeActivity::returnFromReading() {
++  {
++    RenderLock lock;
++    globalStats = GlobalReadingStats::load();
++    allDevicesGlobalStats = showAllDevicesStats ? GlobalReadingStats::loadAggregated(globalStats) : globalStats;
++    loadReadingHomeStats();
++  }
++  requestUpdate();
++}
++
+ void HomeActivity::openFootball() {
+   weather.stop();
+-  startActivityForResult(std::make_unique<FootballActivity>(renderer, mappedInput), [this](const ActivityResult&) {
+-    {
+-      RenderLock lock;
+-      loadReadingHomeStats();  // The fixtures may be new
+-    }
+-    requestUpdate();
+-  });
++  startActivityForResult(std::make_unique<FootballActivity>(renderer, mappedInput),
++                         [this](const ActivityResult&) { returnFromReading(); });
+ }
+ 
+ void HomeActivity::openWeather() {
+@@ -2271,12 +2277,12 @@ void HomeActivity::activateCoverGridSelection() {
+     case HomeTab::Search:
+       weather.stop();
+       startActivityForResult(std::make_unique<WikipediaActivity>(renderer, mappedInput),
+-                             [this](const ActivityResult&) { requestUpdate(); });
++                             [this](const ActivityResult&) { returnFromReading(); });
+       break;
+     case HomeTab::News:
+       weather.stop();
+       startActivityForResult(std::make_unique<NewspaperActivity>(renderer, mappedInput),
+-                             [this](const ActivityResult&) { requestUpdate(); });
++                             [this](const ActivityResult&) { returnFromReading(); });
+       break;
+     case HomeTab::Football:
+       openFootball();
+diff --git a/src/activities/home/HomeActivity.h b/src/activities/home/HomeActivity.h
+index 80a8255ba..074fd6c12 100644
+--- a/src/activities/home/HomeActivity.h
++++ b/src/activities/home/HomeActivity.h
+@@ -149,6 +149,7 @@ class HomeActivity final : public Activity {
+   void loadReadingHomeStats();
+   void openWeather();
+   void openFootball();
++  void returnFromReading();
+   bool handleCoverLongPress();
+   void showBookActionMenu(int index);
+   void reloadAfterBookAction(const std::string& bookPath);
+diff --git a/src/activities/util/FootballActivity.cpp b/src/activities/util/FootballActivity.cpp
+index 2fa30a24e..5bb799f36 100644
+--- a/src/activities/util/FootballActivity.cpp
++++ b/src/activities/util/FootballActivity.cpp
+@@ -18,6 +18,7 @@
+ #include "components/icons/beerIcon.h"
+ #include "components/icons/libraryIcons.h"
+ #include "fontIds.h"
++#include "util/TextMarks.h"
+ 
+ namespace {
+ constexpr const char* TEAM_NAME = TeamSchedule::TEAM_NAME;
+@@ -89,6 +90,7 @@ void FootballActivity::onEnter() {
+ void FootballActivity::onExit() {
+   schedule.stop();
+   news.stop();
++  pager.close();
+   Activity::onExit();
+ }
+ 
+@@ -239,9 +241,9 @@ void FootballActivity::openArticle(const int index) {
+   char time[12];
+   formatDate(article.published, true, date, sizeof(date));
+   formatTime(article.published, time, sizeof(time));
+-  std::string text = "== " + article.title + " ==\n" + date + " · " + time;
++  std::string text = textmark::TITLE + article.title + "\n" + textmark::DETAIL + date + " · " + time;
+   if (!article.author.empty()) text += " · " + article.author;
+-  text += "\n" + article.text + tr(STR_NEWS_SOURCE) + "\n";
++  text += "\n" + article.text + textmark::NOTE + tr(STR_NEWS_SOURCE) + "\n";
+   {
+     RenderLock lock(*this);
+     pager.open(std::move(text), InfoPage::contentRect(renderer).y);
+diff --git a/src/activities/util/NewspaperActivity.cpp b/src/activities/util/NewspaperActivity.cpp
+index 424835acc..25f669a61 100644
+--- a/src/activities/util/NewspaperActivity.cpp
++++ b/src/activities/util/NewspaperActivity.cpp
+@@ -13,6 +13,7 @@
+ #include "components/icons/libraryIcons.h"
+ #include "fontIds.h"
+ #include "network/TeamSchedule.h"
++#include "util/TextMarks.h"
+ 
+ namespace {
+ constexpr int TABS_HEIGHT = 40;
+@@ -40,6 +41,7 @@ void NewspaperActivity::onEnter() {
+ 
+ void NewspaperActivity::onExit() {
+   paper.stop();
++  pager.close();
+   Activity::onExit();
+ }
+ 
+@@ -80,9 +82,7 @@ void NewspaperActivity::pollNetwork() {
+   if (event == Newspaper::Event::Article) {
+     const Article* article = reading ? openedArticle() : nullptr;
+     if (!article) return;
+-    showText(*article, article->complete ? nullptr
+-                       : paper.problem() == Newspaper::Problem::NoConnection ? tr(STR_WEATHER_NO_CONNECTION)
+-                                                                             : tr(STR_NEWS_EXCERPT_ONLY));
++    showText(*article, article->complete ? "" : excerptNote());
+     requestUpdate();
+     return;
+   }
+@@ -104,24 +104,43 @@ const Newspaper::Article* NewspaperActivity::openedArticle() const {
+   return nullptr;
+ }
+ 
+-void NewspaperActivity::showText(const Article& article, const char* note) {
+-  std::string text = "== " + article.title + " ==\n";
++// Why there is no more than the excerpt.
++std::string NewspaperActivity::excerptNote() const {
++  using Outcome = ArticleReader::Outcome;
++  if (paper.problem() == Newspaper::Problem::NoConnection) return tr(STR_WEATHER_NO_CONNECTION);
++  switch (paper.outcome()) {
++    case Outcome::Paid:
++      return tr(STR_NEWS_PAID);
++    case Outcome::Refused: {
++      char text[96];
++      snprintf(text, sizeof(text), tr(STR_NEWS_REFUSED), paper.httpStatus());
++      return text;
++    }
++    case Outcome::Failed:
++      return tr(STR_NEWS_NOT_LOADED);
++    default:
++      return tr(STR_NEWS_EXCERPT_ONLY);
++  }
++}
++
++void NewspaperActivity::showText(const Article& article, const std::string& note) {
++  std::string detail = article.source;
+   if (article.published != 0) {
+     char date[32];
+     char time[12];
+     InfoPage::formatDate(article.published, true, date, sizeof(date));
+     InfoPage::formatTime(article.published, time, sizeof(time));
+-    text += std::string(date) + " · " + time + "\n";
+-  }
+-  text += article.text;
+-  if (!text.empty() && text.back() != '\n') text += '\n';
+-  if (note) {
+-    text += std::string(note) + "\n";
+-  } else {
+-    char source[96];
+-    snprintf(source, sizeof(source), tr(STR_NEWS_FROM), article.source.c_str());
+-    text += std::string(source) + "\n";
+-  }
++    detail += std::string(" · ") + date + " · " + time;
++  }
++  std::string body = article.text;
++  // Some pages repeat the title above the text.
++  const std::string heading = "=== " + article.title + " ===\n";
++  const size_t repeated = body.find(heading);
++  if (repeated != std::string::npos) body.erase(repeated, heading.size());
++  if (body.rfind(article.title + "\n", 0) == 0) body.erase(0, article.title.size() + 1);
++  std::string text = textmark::TITLE + article.title + "\n" + textmark::DETAIL + detail + "\n" + body;
++  if (text.back() != '\n') text += '\n';
++  if (!note.empty()) text += textmark::NOTE + note + "\n";
+   RenderLock lock(*this);
+   pager.open(std::move(text), InfoPage::contentRect(renderer).y);
+ }
+@@ -139,10 +158,10 @@ void NewspaperActivity::openArticle(const int section, const int index) {
+     openedSource = article.source;
+   }
+   const bool loading = !article.complete && paper.startArticle(article);
+-  showText(article, article.complete ? nullptr
+-                    : loading        ? tr(STR_NEWS_LOADING_ARTICLE)
++  showText(article, article.complete       ? ""
++                    : loading              ? tr(STR_NEWS_LOADING_ARTICLE)
+                     : article.link.empty() ? tr(STR_NEWS_EXCERPT_ONLY)
+-                                           : statusText().c_str());
++                                           : statusText());
+   reading = true;
+   requestUpdate();
+ }
+diff --git a/src/activities/util/NewspaperActivity.h b/src/activities/util/NewspaperActivity.h
+index 7d2530c74..6214f79f1 100644
+--- a/src/activities/util/NewspaperActivity.h
++++ b/src/activities/util/NewspaperActivity.h
+@@ -30,8 +30,9 @@ class NewspaperActivity final : public Activity {
+   void openTab(int index);
+   void openArticle(int section, int index);
+   void closeArticle();
+-  // note is the line below the text, such as "loading".
+-  void showText(const Article& article, const char* note);
++  // note is the line below the text, such as "loading"; it may be empty.
++  void showText(const Article& article, const std::string& note);
++  std::string excerptNote() const;
+   const Article* openedArticle() const;
+   void showNotice(const char* text, uint32_t milliseconds);
+ 
+diff --git a/src/activities/util/WikipediaActivity.cpp b/src/activities/util/WikipediaActivity.cpp
+index c35487b90..0e31a1960 100644
+--- a/src/activities/util/WikipediaActivity.cpp
++++ b/src/activities/util/WikipediaActivity.cpp
+@@ -20,6 +20,7 @@
+ #include "fontIds.h"
+ #include "network/HttpDownloader.h"
+ #include "network/WifiUtils.h"
++#include "util/TextMarks.h"
+ 
+ namespace {
+ constexpr size_t MAX_SEARCH_BYTES = 32 * 1024;
+@@ -221,6 +222,7 @@ void WikipediaActivity::onEnter() {
+ 
+ void WikipediaActivity::onExit() {
+   disconnect();
++  pager.close();
+   Activity::onExit();
+ }
+ 
+@@ -334,6 +336,9 @@ void WikipediaActivity::loadArticle() {
+   text = cleanArticle(text.c_str());
+   if (text.empty()) return showMessage(StrId::STR_WIKI_NO_RESULTS);
+   disconnect();  // Reading needs no connection
++  std::string detail = hits[selected].description;
++  text = textmark::TITLE + hits[selected].title + "\n" + (detail.empty() ? "" : textmark::DETAIL + detail + "\n") + text;
++  text += textmark::NOTE;
+   text += tr(STR_WIKI_SOURCE);
+   text += '\n';
+   {
+@@ -450,9 +455,7 @@ void WikipediaActivity::render(RenderLock&&) {
+   if (state == State::Input) return;
+   renderer.clearScreen();
+   const Rect header = headerRect();
+-  const bool showsArticle = state == State::Article || state == State::Loading;
+-  const char* title = showsArticle && selected < static_cast<int>(hits.size()) ? hits[selected].title.c_str() : "Wikipedia";
+-  TouchHeaderBackButton::draw(renderer, header, title, false, TouchHeaderBackButton::TRAILING_ACTION_RESERVE);
++  TouchHeaderBackButton::draw(renderer, header, "Wikipedia", false, TouchHeaderBackButton::TRAILING_ACTION_RESERVE);
+   TouchHeaderBackButton::drawTrailingIcon(renderer, header, icon_search_32);
+ 
+   const int width = renderer.getScreenWidth() - 2 * SIDE_MARGIN;
+diff --git a/src/components/CoverGridHomeUi.cpp b/src/components/CoverGridHomeUi.cpp
+index 4e9a1a584..67576003f 100644
+--- a/src/components/CoverGridHomeUi.cpp
++++ b/src/components/CoverGridHomeUi.cpp
+@@ -14,6 +14,7 @@
+ #include "TouchRegistry.h"
+ #include "UITheme.h"
+ #include "components/icons/footballIcon.h"
++#include "components/icons/globeIcon.h"
+ #include "components/icons/newsIcon.h"
+ #include "components/icons/listIcons.h"
+ #include "components/icons/readingStatsIcons.h"
+@@ -38,7 +39,7 @@ void drawTabIcon(const GfxRenderer& renderer, const HomeTab tab, const int x, co
+     case HomeTab::Transfer:
+       return drawLucideIcon(renderer, icon_lyra_transfer_32, x, y);
+     case HomeTab::Search:
+-      return drawLucideIcon(renderer, icon_search_32, x, y);
++      return drawLucideIcon(renderer, icon_globe_32, x, y);
+     case HomeTab::News:
+       return drawLucideIcon(renderer, icon_news_32, x, y);
+     case HomeTab::Football:
+diff --git a/src/components/TextPager.cpp b/src/components/TextPager.cpp
+index 6056e5623..d17520eeb 100644
+--- a/src/components/TextPager.cpp
++++ b/src/components/TextPager.cpp
+@@ -1,14 +1,65 @@
+ #include "TextPager.h"
+ 
++#include <Epub/hyphenation/HyphenationCommon.h>
++#include <Epub/hyphenation/LanguageHyphenator.h>
++#include <Epub/hyphenation/LanguageRegistry.h>
++#include <Epub/hyphenation/generated/hyph-de.trie.h>
++#include <I18n.h>
++
+ #include <algorithm>
+ #include <cstdio>
++#include <cstring>
+ 
+-#include "UIScale.h"
++#include "CrossPointSettings.h"
++#include "ReaderFontSizeStep.h"
+ #include "fontIds.h"
++#include "util/TextMarks.h"
++#if CROSSINK_SCALABLE_FONTS
++#include <ScalableBuiltins.h>
++#endif
+ 
+ namespace {
+-constexpr int SIDE_MARGIN = 20;
+-constexpr int FOOTER_HEIGHT = 34;
++constexpr int SIDE_MARGIN = 24;
++constexpr int FOOTER_HEIGHT = 40;
++constexpr int ITEM_INDENT = 20;
++constexpr int QUOTE_INDENT = 18;
++constexpr int QUOTE_BAR = 3;
++constexpr size_t COUNTED_TEXT = 16 * 1024;
++constexpr char BULLET[] = "•";
++
++// Books use the packs from the SD card; articles always have the German rules.
++const LanguageHyphenator& germanHyphenator() {
++  static const LanguageHyphenator hyphenator(de_patterns, isLatinLetter, toLowerLatin, 3, 3);
++  return hyphenator;
++}
++
++// Byte offsets where a word may be divided. Behind a hyphen it needs no second one.
++std::vector<size_t> dividePoints(const std::string& word) {
++  const auto* rules = std::strcmp(I18N.getCode(), "EN") == 0 ? getLanguageHyphenatorForPrimaryTag("en")
++                                                              : &germanHyphenator();
++  auto letters = collectCodepoints(word);
++  std::vector<size_t> points;
++  std::vector<CodepointInfo> part;
++  const auto endPart = [&] {
++    trimSurroundingPunctuationAndFootnote(part);
++    if (rules && part.size() > 5) {
++      for (const size_t index : rules->breakIndexes(part)) {
++        if (index < part.size()) points.push_back(part[index].byteOffset);
++      }
++    }
++    part.clear();
++  };
++  for (const auto& letter : letters) {
++    if (letter.value != '-') {
++      part.push_back(letter);
++      continue;
++    }
++    endPart();
++    if (letter.byteOffset > 0) points.push_back(letter.byteOffset + 1);
++  }
++  endPart();
++  return points;
++}
+ 
+ size_t utf8Length(const char lead) {
+   const auto c = static_cast<unsigned char>(lead);
+@@ -32,68 +83,184 @@ std::string TextPager::headingText(const std::string& line, const int level) {
+   return first == std::string::npos ? "" : text.substr(first, text.find_last_not_of(' ') - first + 1);
+ }
+ 
++// The typeface and size of the books, with a larger cut for the title.
++void TextPager::chooseFonts() {
++#if CROSSINK_SCALABLE_FONTS
++  // With an own font from the SD card the serif face comes closest to a paper.
++  const unsigned family = SETTINGS.fontFamily == CrossPointSettings::BITTER || SETTINGS.sdFontFamilyName[0] ? 1 : 0;
++  const uint8_t points = std::clamp<uint8_t>(closestBuiltinReaderPointSize(SETTINGS.readerFontPointSize), 10, 18);
++  ensureScalableBuiltinFamily(renderer, family);
++  bodyFont = scalableBuiltinReaderFontId(family, points);
++  titleFont = scalableBuiltinReaderFontId(family, points + 4);
++#else
++  bodyFont = SETTINGS.getBuiltInReaderFontId();
++  titleFont = bodyFont;
++#endif
++  lineHeight = static_cast<int>(renderer.getLineHeight(bodyFont) * std::max(1.0f, SETTINGS.getReaderLineCompression()));
++}
++
++TextPager::Look TextPager::lookOf(const Kind kind) const {
++  const int small = renderer.getLineHeight(SMALL_FONT_ID);
++  switch (kind) {
++    case Kind::Title:
++      return {titleFont, renderer.getLineHeight(titleFont), 0, true};
++    case Kind::Detail:
++    case Kind::Note:
++      return {SMALL_FONT_ID, small + 2, 0, false};
++    case Kind::Heading:
++      return {bodyFont, renderer.getLineHeight(bodyFont), 0, true};
++    case Kind::Item:
++      return {bodyFont, lineHeight, ITEM_INDENT, false};
++    case Kind::Quote:
++      return {bodyFont, lineHeight, QUOTE_INDENT, false};
++    case Kind::Body:
++      break;
++  }
++  return {bodyFont, lineHeight, 0, false};
++}
++
++int TextPager::gapBefore(const Kind kind, const Kind previous) const {
++  if (kind == Kind::Detail) return lineHeight / 4;
++  if (previous == Kind::Detail) return lineHeight;  // Room for the rule below the date
++  if (kind == Kind::Heading || kind == Kind::Note) return previous == kind ? 0 : lineHeight;
++  if (previous == Kind::Heading) return lineHeight / 5;
++  if (kind == Kind::Item && previous == Kind::Item) return lineHeight / 4;
++  return lineHeight / 2;
++}
++
++std::string TextPager::takeLine(const std::string& paragraph, size_t& at, const Look& look, const int width) const {
++  const auto style = look.bold ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
++  const int space = renderer.getSpaceWidth(look.font);
++  const auto widthOf = [&](const std::string& word) { return renderer.getTextWidth(look.font, word.c_str(), style); };
++  std::string line;
++  int used = 0;
++  while (at < paragraph.size()) {
++    const size_t end = std::min(paragraph.find(' ', at), paragraph.size());
++    const std::string word = paragraph.substr(at, end - at);
++    const int before = line.empty() ? 0 : used + space;
++    const int wordWidth = widthOf(word);
++    if (before + wordWidth <= width) {
++      if (!line.empty()) line += ' ';
++      line += word;
++      used = before + wordWidth;
++      at = std::min(end + 1, paragraph.size());
++      continue;
++    }
++    // Divide the word when that fills a line that would end early.
++    if (line.empty() || (!look.bold && used < width * 4 / 5)) {
++      size_t best = 0;
++      bool hyphen = false;
++      for (const size_t point : dividePoints(word)) {
++        if (point <= best || point >= word.size()) continue;
++        const bool needsHyphen = word[point - 1] != '-';
++        if (before + widthOf(word.substr(0, point) + (needsHyphen ? "-" : "")) > width) continue;
++        best = point;
++        hyphen = needsHyphen;
++      }
++      if (best == 0 && line.empty()) {
++        // No known place, such as in an address: cut it where it still fits.
++        while (best < word.size()) {
++          const size_t next = std::min(best + utf8Length(word[best]), word.size());
++          if (best > 0 && widthOf(word.substr(0, next)) > width) break;
++          best = next;
++        }
++      }
++      if (best > 0) {
++        if (!line.empty()) line += ' ';
++        line += word.substr(0, best);
++        if (hyphen) line += '-';
++        at += best;
++      }
++    }
++    break;
++  }
++  return line;
++}
++
+ size_t TextPager::layoutPage(const size_t start) {
+   lines.clear();
+-  const int font = uiScaleSpec().bodyFontId;
+-  const int lineHeight = renderer.getLineHeight(font);
+-  const int width = renderer.getScreenWidth() - 2 * SIDE_MARGIN;
++  const int pageWidth = renderer.getScreenWidth() - 2 * SIDE_MARGIN;
+   const int bottom = renderer.getScreenHeight() - FOOTER_HEIGHT;
+-  const int spaceWidth = renderer.getSpaceWidth(font);
+   int y = top;
+   size_t position = start;
++  size_t headingStart = 0;
++  size_t headingLine = 0;
++  // The page ends before this position. A heading must not stay behind alone.
++  const auto endPage = [&](const size_t next) {
++    if (headingLine == 0 || lines.empty() || lines.back().kind != Kind::Heading) return next;
++    lines.resize(headingLine);
++    return headingStart;
++  };
+ 
+   while (position < text.size()) {
++    size_t paragraphStart = position;
++    while (paragraphStart > 0 && text[paragraphStart - 1] != '\n') --paragraphStart;
+     const size_t paragraphEnd = std::min(text.find('\n', position), text.size());
+-    const bool atStart = position == 0 || text[position - 1] == '\n';
+-    const int level = atStart ? headingLevel(text.substr(position, paragraphEnd - position)) : 0;
++    std::string paragraph = text.substr(position, paragraphEnd - position);
++    const bool atStart = position == paragraphStart;
++
++    Kind kind = Kind::Body;
++    size_t skipped = 0;
++    switch (text[paragraphStart]) {
++      case textmark::TITLE:
++        kind = Kind::Title;
++        break;
++      case textmark::DETAIL:
++        kind = Kind::Detail;
++        break;
++      case textmark::QUOTE:
++        kind = Kind::Quote;
++        break;
++      case textmark::NOTE:
++        kind = Kind::Note;
++        break;
++      default:
++        if (text.compare(paragraphStart, sizeof(BULLET) - 1, BULLET) == 0) kind = Kind::Item;
++    }
++    if (atStart && kind == Kind::Item) {
++      skipped = std::min(paragraph.find_first_not_of(' ', sizeof(BULLET) - 1), paragraph.size());
++    } else if (atStart && kind != Kind::Body) {
++      skipped = 1;
++    }
++    const int level = atStart && kind == Kind::Body ? headingLevel(paragraph) : 0;
+     if (level > 0) {
+-      const std::string title = headingText(text.substr(position, paragraphEnd - position), level);
+-      const auto wrapped = renderer.wrappedText(font, title.c_str(), width, 3, EpdFontFamily::BOLD);
+-      const int gap = lines.empty() ? 0 : lineHeight / 2;
+-      // A heading stays with at least two lines of its text.
+-      if (!lines.empty() && y + gap + static_cast<int>(wrapped.size() + 2) * lineHeight > bottom) return position;
+-      y += gap;
+-      for (const auto& line : wrapped) {
+-        lines.push_back({line, true, y});
+-        y += lineHeight;
+-      }
+-      position = paragraphEnd + 1;
+-      continue;
++      kind = Kind::Heading;
++      paragraph = headingText(paragraph, level);
+     }
+ 
+-    while (position < paragraphEnd) {
+-      if (y + lineHeight > bottom) return position;
+-      std::string line;
+-      int lineWidth = 0;
+-      while (position < paragraphEnd) {
+-        const size_t wordEnd = std::min(text.find(' ', position), paragraphEnd);
+-        std::string word = text.substr(position, wordEnd - position);
+-        int wordWidth = renderer.getTextWidth(font, word.c_str());
+-        const int needed = line.empty() ? wordWidth : lineWidth + spaceWidth + wordWidth;
+-        if (needed > width) {
+-          if (!line.empty()) break;
+-          // A single word wider than the page: cut it where it still fits.
+-          size_t length = 0;
+-          while (length < word.size()) {
+-            const size_t next = length + utf8Length(word[length]);
+-            if (length > 0 && renderer.getTextWidth(font, word.substr(0, next).c_str()) > width) break;
+-            length = std::min(next, word.size());
+-          }
+-          line = word.substr(0, length);
+-          position += length;
+-          break;
++    const Look look = lookOf(kind);
++    if (!lines.empty()) y += gapBefore(kind, lines.back().kind);
++    // A heading stays with at least two lines of its text.
++    const int needed = look.lineHeight + (kind == Kind::Heading ? gapBefore(Kind::Body, kind) + 2 * lineHeight : 0);
++    if (!lines.empty() && y + needed > bottom) return endPage(position);
++
++    const size_t firstLine = lines.size();
++    if (kind == Kind::Heading && (lines.empty() || lines.back().kind != Kind::Heading)) {
++      headingStart = position;
++      headingLine = firstLine;
++    }
++    size_t at = skipped;
++    while (at < paragraph.size()) {
++      const size_t lineStart = at;
++      if (y + look.lineHeight > bottom) {
++        if (kind == Kind::Heading && firstLine > 0) {
++          // Move the whole heading over.
++          lines.resize(firstLine);
++          return endPage(position);
+         }
+-        if (!line.empty()) line += ' ';
+-        line += word;
+-        lineWidth = needed;
+-        position = std::min(wordEnd + 1, paragraphEnd);
+-        if (wordEnd == paragraphEnd) position = paragraphEnd;
++        // No single line of a longer paragraph at the foot of a page.
++        if (lines.size() == firstLine + 1 && atStart && firstLine > 0) {
++          lines.pop_back();
++          return endPage(position);
++        }
++        return position + lineStart;
+       }
+-      lines.push_back({std::move(line), false, y});
+-      y += lineHeight;
++      std::string line = takeLine(paragraph, at, look, pageWidth - look.indent);
++      if (at == lineStart) break;
++      lines.push_back({std::move(line), kind, y, atStart && lines.size() == firstLine});
++      y += look.lineHeight;
+     }
+     position = paragraphEnd + 1;
+-    y += lineHeight / 3;
+   }
+   return text.size();
+ }
+@@ -101,21 +268,34 @@ size_t TextPager::layoutPage(const size_t start) {
+ void TextPager::open(std::string value, const int contentTop) {
+   text = std::move(value);
+   top = contentTop;
++  chooseFonts();
++  pageCount = 0;
++  if (text.size() <= COUNTED_TEXT) {
++    for (size_t at = 0; at < text.size(); ++pageCount) at = layoutPage(at);
++  }
+   pageStarts.assign(1, 0);
+   nextStart = layoutPage(0);
++  clock.showPage(false);
+ }
+ 
+ void TextPager::clear() {
++  clock.pause();
+   text.clear();
+   text.shrink_to_fit();
+   lines.clear();
+   pageStarts.clear();
+ }
+ 
++void TextPager::close() {
++  clear();
++  clock.stop();
++}
++
+ bool TextPager::next() {
+   if (nextStart >= text.size()) return false;
+   pageStarts.push_back(nextStart);
+   nextStart = layoutPage(nextStart);
++  clock.showPage(true);
+   return true;
+ }
+ 
+@@ -123,17 +303,33 @@ bool TextPager::previous() {
+   if (pageStarts.size() < 2) return false;
+   pageStarts.pop_back();
+   nextStart = layoutPage(pageStarts.back());
++  clock.showPage(false);
+   return true;
+ }
+ 
+ void TextPager::draw() const {
+-  const int font = uiScaleSpec().bodyFontId;
+-  for (const auto& line : lines) {
+-    renderer.drawText(font, SIDE_MARGIN, line.y, line.text.c_str(), true,
+-                      line.heading ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
++  const int right = renderer.getScreenWidth() - SIDE_MARGIN;
++  for (size_t i = 0; i < lines.size(); ++i) {
++    const auto& line = lines[i];
++    const Look look = lookOf(line.kind);
++    const int x = SIDE_MARGIN + look.indent;
++    renderer.drawText(look.font, x, line.y, line.text.c_str(), true,
++                      look.bold ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
++    if (line.kind == Kind::Item && line.first) renderer.drawText(look.font, SIDE_MARGIN + 2, line.y, BULLET);
++    if (line.kind == Kind::Quote) renderer.fillRect(SIDE_MARGIN, line.y, QUOTE_BAR, look.lineHeight);
++    const bool lastOfKind = i + 1 == lines.size() || lines[i + 1].kind != line.kind;
++    if (line.kind == Kind::Detail && lastOfKind) {
++      const int y = line.y + look.lineHeight + lineHeight / 2;
++      renderer.drawLine(SIDE_MARGIN, y, right - 1, y);
++    }
+   }
+-  const int percent = text.empty() ? 0 : static_cast<int>(nextStart * 100 / text.size());
+   char position[24];
+-  snprintf(position, sizeof(position), "%u · %d%%", static_cast<unsigned>(pageStarts.size()), percent);
+-  renderer.drawCenteredText(SMALL_FONT_ID, renderer.getScreenHeight() - FOOTER_HEIGHT + 10, position);
++  if (pageCount > 0) {
++    snprintf(position, sizeof(position), "%u / %u", static_cast<unsigned>(pageStarts.size()),
++             static_cast<unsigned>(pageCount));
++  } else {
++    const int percent = text.empty() ? 0 : static_cast<int>(nextStart * 100 / text.size());
++    snprintf(position, sizeof(position), "%u · %d%%", static_cast<unsigned>(pageStarts.size()), percent);
++  }
++  renderer.drawCenteredText(SMALL_FONT_ID, renderer.getScreenHeight() - FOOTER_HEIGHT + 14, position);
+ }
+diff --git a/src/components/TextPager.h b/src/components/TextPager.h
+index 3a3f2ffee..bfce6ff68 100644
+--- a/src/components/TextPager.h
++++ b/src/components/TextPager.h
+@@ -5,13 +5,20 @@
+ #include <string>
+ #include <vector>
+ 
+-// Shows plain text page by page. One line is one paragraph; "== Title ==" is a heading.
++#include "util/ReadingClock.h"
++
++// Shows an article page by page in the typeface of the books. One line of the
++// text is one paragraph, "== Title ==" a heading, "• " a list item; for the
++// other kinds see util/TextMarks.h. The time it is open counts as reading.
+ class TextPager {
+  public:
+   explicit TextPager(GfxRenderer& renderer) : renderer(renderer) {}
+ 
+   void open(std::string value, int contentTop);
++  // Call when the article is left.
+   void clear();
++  // Call from onExit(): also saves the reading time of all articles together.
++  void close();
+   // False at the end and the beginning of the text.
+   bool next();
+   bool previous();
+@@ -22,19 +29,37 @@ class TextPager {
+   static std::string headingText(const std::string& line, int level);
+ 
+  private:
++  enum class Kind : uint8_t { Body, Title, Detail, Heading, Item, Quote, Note };
+   struct Line {
+     std::string text;
+-    bool heading = false;
++    Kind kind = Kind::Body;
+     int y = 0;
++    bool first = false;  // First line of its paragraph
++  };
++  struct Look {
++    int font = 0;
++    int lineHeight = 0;
++    int indent = 0;
++    bool bold = false;
+   };
+ 
++  void chooseFonts();
++  Look lookOf(Kind kind) const;
++  int gapBefore(Kind kind, Kind previous) const;
+   // Lays out one page from a byte offset; returns where the next one starts.
+   size_t layoutPage(size_t start);
++  // Takes the words that fit from paragraph[at...]; moves at behind them.
++  std::string takeLine(const std::string& paragraph, size_t& at, const Look& look, int width) const;
+ 
+   GfxRenderer& renderer;
++  ReadingClock clock;
+   std::string text;
+   std::vector<size_t> pageStarts;  // Pages shown so far; the last one is on screen
+   size_t nextStart = 0;
++  size_t pageCount = 0;  // 0 when the text is too long to count
+   std::vector<Line> lines;
+   int top = 0;
++  int bodyFont = 0;
++  int titleFont = 0;
++  int lineHeight = 0;
+ };
+diff --git a/src/components/icons/globeIcon.h b/src/components/icons/globeIcon.h
+new file mode 100644
+index 000000000..39cf43d12
+--- /dev/null
++++ b/src/components/icons/globeIcon.h
+@@ -0,0 +1,17 @@
++#pragma once
++
++#include <Icon.h>
++#include <cstdint>
++
++// A globe for looking things up in Wikipedia; 0 bits are ink.
++inline constexpr uint8_t icon_globe_32_bits[] = {
++    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xF0, 0x0F, 0xFF, 0xFF, 0xC0,
++    0x03, 0xFF, 0xFF, 0x01, 0x80, 0xFF, 0xFE, 0x03, 0xC0, 0x7F, 0xFC, 0x67, 0xE6, 0x3F, 0xF8, 0xE7, 0xE7, 0x1F,
++    0xF9, 0xC7, 0xE3, 0x9F, 0xF0, 0x00, 0x00, 0x0F, 0xF0, 0x00, 0x00, 0x0F, 0xE0, 0x00, 0x00, 0x07, 0xE7, 0xCF,
++    0xF3, 0xE7, 0xE7, 0xCF, 0xF3, 0xE7, 0xE7, 0xCF, 0xF3, 0xE7, 0xE7, 0xCF, 0xF3, 0xE7, 0xE7, 0xCF, 0xF3, 0xE7,
++    0xE7, 0xCF, 0xF3, 0xE7, 0xE0, 0x00, 0x00, 0x07, 0xF0, 0x00, 0x00, 0x0F, 0xF0, 0x00, 0x00, 0x0F, 0xF9, 0xC7,
++    0xE3, 0x9F, 0xF8, 0xE7, 0xE7, 0x1F, 0xFC, 0x67, 0xE6, 0x3F, 0xFE, 0x03, 0xC0, 0x7F, 0xFF, 0x01, 0x80, 0xFF,
++    0xFF, 0xC0, 0x03, 0xFF, 0xFF, 0xF0, 0x0F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF,
++};
++inline constexpr freeink::Icon icon_globe_32 = {32, 32, 16, icon_globe_32_bits};
+diff --git a/src/network/ArticleReader.cpp b/src/network/ArticleReader.cpp
+index 71f07443c..f009b42a0 100644
+--- a/src/network/ArticleReader.cpp
++++ b/src/network/ArticleReader.cpp
+@@ -1,5 +1,6 @@
+ #include "ArticleReader.h"
+ 
++#include <ArduinoJson.h>
+ #include <Logging.h>
+ 
+ #include <algorithm>
+@@ -9,6 +10,7 @@
+ 
+ #include "FeedReader.h"
+ #include "HttpDownloader.h"
++#include "util/TextMarks.h"
+ 
+ namespace {
+ constexpr size_t MAX_PAGE_BYTES = 4 * 1024 * 1024;
+@@ -18,6 +20,7 @@ constexpr size_t MAX_CONTAINERS = 8000;
+ constexpr size_t RUNNING_TEXT = 60;   // Shorter paragraphs say nothing about where the article is
+ constexpr size_t MENU_ITEM = 30;
+ constexpr uint32_t WIDEST_FRAME = 30;  // Tenths of the text in the best part
++constexpr size_t MIN_REPORT = 150;
+ constexpr size_t MIN_ARTICLE = 400;   // Less is a note about cookies or a subscription
+ 
+ template <size_t N>
+@@ -60,6 +63,28 @@ bool marksPaid(const std::string& data, const size_t end) {
+   return false;
+ }
+ 
++// The value of "articleBody", with one paragraph per line.
++std::string describedArticle(const std::string& data) {
++  static constexpr char KEY[] = "\"articleBody\"";
++  size_t at = data.find(KEY);
++  if (at == std::string::npos) return "";
++  at = data.find('"', at + sizeof(KEY) - 1);
++  if (at == std::string::npos) return "";
++  size_t end = ++at;
++  while (end < data.size() && data[end] != '"') end += data[end] == '\\' ? 2 : 1;
++  if (end >= data.size()) return "";
++  JsonDocument doc;
++  if (deserializeJson(doc, "[\"" + data.substr(at, end - at) + "\"]")) return "";
++  const std::string raw = doc[0] | "";
++  std::string out;
++  for (size_t from = 0; from < raw.size() && out.size() < MAX_TEXT_BYTES;) {
++    const size_t to = std::min(raw.find('\n', from), raw.size());
++    out += feed::htmlToText(raw.substr(from, to - from));
++    from = to + 1;
++  }
++  return out;
++}
++
+ // Parts that stand between or below the paragraphs of an article.
+ bool isSidePart(const std::string& source) {
+   static constexpr const char* WORDS[] = {"comment",    "kommentar", "related", "recommend", "newsletter",
+@@ -81,29 +106,52 @@ bool isSidePart(const std::string& source) {
+ 
+ bool isSideNote(const std::string& line) {
+   static constexpr const char* STARTS[] = {"Bild:", "Foto:", "©", "Lesen Sie auch", "Lesen Sie hier", "Mehr zum Thema",
++                                           "Exklusiv für",
+                                            "Anzeige"};
++  static constexpr const char* CREDITS[] = {"IMAGO", "imago images", "picture alliance", "Getty Images", "(Foto:"};
++  if (line.size() < 260 && std::any_of(std::begin(CREDITS), std::end(CREDITS), [&](const char* credit) {
++        return line.find(credit) != std::string::npos;
++      })) {
++    return true;  // Caption of a picture
++  }
+   return line.size() < 200 && std::any_of(std::begin(STARTS), std::end(STARTS),
+                                           [&](const char* start) { return line.rfind(start, 0) == 0; });
+ }
+ }  // namespace
+ 
+-std::string ArticleReader::load(const std::string& url) {
+-  ArticleReader reader;
+-  HttpDownloader::DownloadOptions options;
+-  options.transport = HttpDownloader::Transport::WOLFSSL;
+-  options.maxBytes = MAX_PAGE_BYTES;
+-  const auto result = HttpDownloader::streamUrl(
+-      url,
+-      [&reader](const uint8_t* data, const size_t length) {
+-        reader.add(reinterpret_cast<const char*>(data), length);
+-        return !reader.paid;
+-      },
+-      nullptr, "", "", options);
+-  std::string article = reader.finish();
+-  LOG_INF("READ", "%u bytes of text, result %d%s", static_cast<unsigned>(article.size()), static_cast<int>(result),
+-          reader.paid ? ", paid" : "");
+-  // A page that broke off would read like a complete article.
+-  return result == HttpDownloader::OK ? article : "";
++ArticleReader::Result ArticleReader::load(const std::string& url) {
++  Result result;
++  // The address is for the browser from "#" on.
++  const std::string address = url.substr(0, url.find('#'));
++  for (int attempt = 0; attempt < 2; ++attempt) {
++    ArticleReader reader;
++    HttpRequestDiagnostics answer;
++    HttpDownloader::DownloadOptions options;
++    options.transport = HttpDownloader::Transport::WOLFSSL;
++    options.maxBytes = MAX_PAGE_BYTES;
++    const auto loaded = HttpDownloader::streamUrl(
++        address,
++        [&reader](const uint8_t* data, const size_t length) {
++          reader.add(reinterpret_cast<const char*>(data), length);
++          return !reader.paid;
++        },
++        nullptr, "", "", options, &answer);
++    result.text = reader.finish();
++    result.status = answer.status;
++    if (reader.paid) {
++      result.outcome = Outcome::Paid;
++    } else if (loaded == HttpDownloader::OK) {
++      result.outcome = result.text.empty() ? Outcome::NoText : Outcome::Complete;
++    } else {
++      result.outcome = answer.status >= 400 ? Outcome::Refused : Outcome::Failed;
++    }
++    // A page that broke off would read like a complete article.
++    if (result.outcome != Outcome::Complete) result.text.clear();
++    LOG_INF("READ", "Outcome %d, status %d, %u bytes of text", static_cast<int>(result.outcome), answer.status,
++            static_cast<unsigned>(result.text.size()));
++    if (result.outcome != Outcome::Failed) break;
++  }
++  return result;
+ }
+ 
+ void ArticleReader::add(const char* data, const size_t length) {
+@@ -116,7 +164,12 @@ void ArticleReader::add(const char* data, const size_t length) {
+     if (!rawTag.empty()) {
+       const size_t end = findEndTag(pending, rawTag, std::max(at, search));
+       if (end == std::string::npos) break;
+-      if (rawIsData && marksPaid(pending.substr(at, end - at), end - at)) paid = true;
++      if (rawIsData) {
++        const std::string data = pending.substr(at, end - at);
++        if (marksPaid(data, data.size())) paid = true;
++        std::string body = describedArticle(data);
++        if (body.size() > described.size()) described = std::move(body);
++      }
+       rawTag.clear();
+       at = end;
+       search = 0;
+@@ -263,13 +316,16 @@ void ArticleReader::endBlock() {
+     }
+   }
+   collected += plain.size();
++  const bool quoted = std::any_of(open.begin(), open.end(), [](const Open& entry) { return entry.tag == "blockquote"; });
++  if (quoted && ended != Kind::Heading && ended != Kind::Item) plain.insert(plain.begin(), textmark::QUOTE);
+   blocks.push_back({ended, container, std::move(plain)});
+ }
+ 
+ std::string ArticleReader::finish() {
+   endBlock();
+   std::string out;
+-  if (paid || containers.empty()) return out;
++  if (paid) return out;
++  if (containers.empty()) return described.size() >= MIN_ARTICLE ? described : out;
+   const auto best = std::max_element(containers.begin(), containers.end(),
+                                      [](const Container& a, const Container& b) { return a.score < b.score; });
+   int chosen = static_cast<int>(best - containers.begin());
+@@ -282,9 +338,10 @@ std::string ArticleReader::finish() {
+   // Advertisements may split the article into parts, so take the largest frame
+   // that does not add much more than it already has.
+   const uint32_t limit = containers[chosen].letters * WIDEST_FRAME / 10;
+-  for (int part = containers[chosen].parent; part >= 0 && !containers[chosen].isArticle; part = containers[part].parent) {
++  for (int part = chosen; part >= 0; part = containers[part].parent) {
+     if (containers[part].letters > limit) break;
+     if (containers[part].letters > containers[chosen].letters) chosen = part;
++    if (containers[part].isArticle) break;  // Beyond it is the rest of the page
+   }
+   std::vector<bool> included(containers.size(), false);
+   for (size_t i = 0; i < containers.size(); ++i) {
+@@ -311,5 +368,9 @@ std::string ArticleReader::finish() {
+     out += block.text + "\n";
+     letters += block.text.size();
+   }
+-  return letters >= MIN_ARTICLE ? out : "";
++  // A short report is enough when the page calls it an article; elsewhere it may be a note about cookies.
++  bool inArticle = false;
++  for (int part = chosen; part >= 0; part = containers[part].parent) inArticle = inArticle || containers[part].isArticle;
++  if (letters < (inArticle ? MIN_REPORT : MIN_ARTICLE)) out.clear();
++  return described.size() >= MIN_ARTICLE && described.size() > out.size() * 3 / 2 ? described : out;
+ }
+diff --git a/src/network/ArticleReader.h b/src/network/ArticleReader.h
+index 5842a5c4f..f8b1bc11b 100644
+--- a/src/network/ArticleReader.h
++++ b/src/network/ArticleReader.h
+@@ -9,9 +9,14 @@
+ // pictures and link lists. Lines are as in feed::Item::text.
+ class ArticleReader {
+  public:
+-  // The request blocks. Empty when the page has no article that can be read,
+-  // or when the publisher marks it as a paid one.
+-  static std::string load(const std::string& url);
++  enum class Outcome : uint8_t { Complete, Paid, NoText, Refused, Failed };
++  struct Result {
++    Outcome outcome = Outcome::Failed;
++    int status = 0;    // Of the web server, when it refused
++    std::string text;  // Only when complete
++  };
++  // The request blocks.
++  static Result load(const std::string& url);
+ 
+   void add(const char* data, size_t length);
+   std::string finish();
+@@ -53,5 +58,6 @@ class ArticleReader {
+   size_t linkLetters = 0;
+   int linkDepth = 0;
+   bool afterBreak = false;
++  std::string described;  // The article as the page describes it for search engines
+   bool paid = false;
+ };
+diff --git a/src/network/FeedReader.cpp b/src/network/FeedReader.cpp
+index 0d978cd41..a074331c0 100644
+--- a/src/network/FeedReader.cpp
++++ b/src/network/FeedReader.cpp
+@@ -11,6 +11,7 @@
+ 
+ #include "CrossPointSettings.h"
+ #include "HttpDownloader.h"
++#include "util/TextMarks.h"
+ 
+ namespace {
+ constexpr size_t MAX_FEED_BYTES = 2 * 1024 * 1024;
+@@ -247,11 +248,16 @@ std::string htmlToText(const std::string& html) {
+   std::string out;
+   std::string line;
+   bool heading = false;
++  int quoteDepth = 0;
+   const auto flush = [&] {
+     std::string tidy = tidyLine(line);
+     line.clear();
+     if (tidy.empty() || tidy == "•" || out.size() > MAX_TEXT_BYTES) return;
+-    if (heading) tidy = "=== " + tidy + " ===";
++    if (heading) {
++      tidy = "=== " + tidy + " ===";
++    } else if (quoteDepth > 0) {
++      tidy.insert(tidy.begin(), textmark::QUOTE);
++    }
+     out += tidy;
+     out += '\n';
+   };
+@@ -288,6 +294,8 @@ std::string htmlToText(const std::string& html) {
+     } else if (std::find(std::begin(BREAKS), std::end(BREAKS), tag) != std::end(BREAKS)) {
+       flush();
+       if (tag == "li") line = "• ";
++      if (tag == "blockquote") ++quoteDepth;
++      if (tag == "/blockquote") quoteDepth = std::max(0, quoteDepth - 1);
+     } else if (tag == "/td" || tag == "/th") {
+       line += "  ";
+     }
+diff --git a/src/network/Newspaper.cpp b/src/network/Newspaper.cpp
+index 348ec3e56..486383d41 100644
+--- a/src/network/Newspaper.cpp
++++ b/src/network/Newspaper.cpp
+@@ -6,7 +6,6 @@
+ 
+ #include <algorithm>
+ 
+-#include "ArticleReader.h"
+ #include "FeedReader.h"
+ #include "TeamSchedule.h"
+ 
+@@ -186,7 +185,7 @@ bool Newspaper::startEdition() {
+ }
+ 
+ bool Newspaper::startArticle(const Article& article) {
+-  wantedText.clear();
++  wanted = {};
+   wantedLink.clear();
+   if (article.link.empty()) return false;
+   if (!loadingEdition) {
+@@ -210,7 +209,7 @@ Newspaper::Event Newspaper::poll() {
+   const bool connected = state == QuietWifi::State::Ready;
+   if (!connected) lastProblem = Problem::NoConnection;
+   if (!wantedLink.empty()) {
+-    wantedText = connected ? ArticleReader::load(wantedLink) : "";
++    wanted = connected ? ArticleReader::load(wantedLink) : ArticleReader::Result{};
+     return Event::Article;
+   }
+   if (connected && nextSource < sourceCount()) {
+@@ -226,14 +225,14 @@ void Newspaper::finish(const Event event) {
+   if (event == Event::Article) {
+     for (auto& section : list) {
+       for (auto& article : section.articles) {
+-        if (article.link != wantedLink || wantedText.empty()) continue;
++        if (article.link != wantedLink || wanted.text.empty()) continue;
+         // An excerpt of a feed with whole articles must not replace them.
+-        if (wantedText.size() > article.text.size()) article.text = wantedText;
++        if (wanted.text.size() > article.text.size()) article.text = wanted.text;
+         article.complete = true;
+       }
+     }
+     wantedLink.clear();
+-    wantedText.clear();
++    wanted.text.clear();
+     save();
+   } else if (event == Event::Edition) {
+     loadingEdition = false;
+diff --git a/src/network/Newspaper.h b/src/network/Newspaper.h
+index 7ce624ebc..ff098e1f0 100644
+--- a/src/network/Newspaper.h
++++ b/src/network/Newspaper.h
+@@ -4,6 +4,7 @@
+ #include <string>
+ #include <vector>
+ 
++#include "ArticleReader.h"
+ #include "QuietWifi.h"
+ 
+ // A small daily paper from the feeds listed in /InkQuest/quellen.txt. An
+@@ -38,6 +39,9 @@ class Newspaper {
+   // Names of sources that could not be reached for this edition.
+   const std::string& missing() const { return missingSources; }
+   Problem problem() const { return lastProblem; }
++  // How the last startArticle() ended.
++  ArticleReader::Outcome outcome() const { return wanted.outcome; }
++  int httpStatus() const { return wanted.status; }
+ 
+   bool startEdition();
+   // Loads the whole text of an article from its page. It comes before the rest of an edition.
+@@ -80,7 +84,7 @@ class Newspaper {
+   bool loadingEdition = false;
+   int nextSource = 0;
+   std::string wantedLink;
+-  std::string wantedText;
++  ArticleReader::Result wanted;
+   Problem lastProblem = Problem::None;
+   QuietWifi wifi;
+ };
+diff --git a/src/util/ReadingClock.cpp b/src/util/ReadingClock.cpp
+new file mode 100644
+index 000000000..1c207bd55
+--- /dev/null
++++ b/src/util/ReadingClock.cpp
+@@ -0,0 +1,62 @@
++#include "ReadingClock.h"
++
++#include <Arduino.h>
++#include <Logging.h>
++#include <Memory.h>
++
++#include <algorithm>
++
++#include "CrossPointSettings.h"
++#include "activities/reader/ReadingStatsUtils.h"
++
++namespace {
++constexpr uint32_t MIN_PAGE_MS = 2000;  // Faster is leafing through
++}
++
++void ReadingClock::showPage(const bool turnedForward) {
++  closePage(turnedForward);
++  if (!SETTINGS.shouldTrackReadingStats()) return;
++  ReadingStatsDateTime now;
++  getCurrentLocalDailyReadingDateTime(now);
++  dates.start(now, SETTINGS.clockUtcOffsetQ);
++  daily.start(now, SETTINGS.clockUtcOffsetQ);
++  shownAt = std::max<uint32_t>(1, millis());
++}
++
++void ReadingClock::closePage(const bool turnedForward) {
++  if (shownAt == 0) return;
++  const uint32_t elapsed = millis() - shownAt;
++  uint32_t pageSeconds = 0;
++  const bool counts = readingStatsIntervalSeconds(millis(), shownAt, SETTINGS.getReadingIdleTimeThresholdSeconds(),
++                                                  pageSeconds);
++  shownAt = 0;
++  if (!counts) return;
++  seconds += pageSeconds;
++  if (turnedForward && elapsed >= MIN_PAGE_MS) ++pages;
++  ReadingStatsDateTime end;
++  getCurrentLocalDailyReadingDateTime(end);
++  dates.accept(end, SETTINGS.clockUtcOffsetQ, pageSeconds);
++  if (!daily.accept(end, SETTINGS.clockUtcOffsetQ, pageSeconds, seconds)) LOG_ERR("CLOCK", "Cannot record the day");
++}
++
++void ReadingClock::stop() {
++  closePage(false);
++  if (seconds >= 10) {
++    struct Totals {
++      BookReadingStats book;  // Discarded
++      GlobalReadingStats global;
++    };
++    if (auto totals = makeUniqueNoThrow<Totals>()) {
++      totals->global = GlobalReadingStats::load();
++      commitReadingSession(totals->book, totals->global, seconds, &dates);
++      totals->global.totalPagesTurned += pages;
++      if (!totals->global.save()) LOG_ERR("CLOCK", "Cannot save the statistics");
++    }
++    if (!DailyReadingStats::flush()) LOG_ERR("CLOCK", "Cannot save the day");
++    LOG_INF("CLOCK", "%u s, %u pages", static_cast<unsigned>(seconds), static_cast<unsigned>(pages));
++  }
++  seconds = 0;
++  pages = 0;
++  dates.reset();
++  daily.reset();
++}
+diff --git a/src/util/ReadingClock.h b/src/util/ReadingClock.h
+new file mode 100644
+index 000000000..1737c3f41
+--- /dev/null
++++ b/src/util/ReadingClock.h
+@@ -0,0 +1,28 @@
++#pragma once
++
++#include <cstdint>
++
++#include "activities/reader/DailyReadingStats.h"
++#include "activities/reader/ReadingSessionStats.h"
++
++// Adds the time spent on articles to the reading statistics, by the same rules
++// as in books: a page left open longer than the idle limit does not count, and
++// neither does a visit of less than ten seconds. It belongs to no book.
++class ReadingClock {
++ public:
++  ~ReadingClock() { stop(); }
++  // A page is on screen; ends the time of the one before it.
++  void showPage(bool turnedForward);
++  // No page is open. What was read so far is kept until stop() saves it.
++  void pause() { closePage(false); }
++  void stop();
++
++ private:
++  void closePage(bool turnedForward);
++
++  uint32_t shownAt = 0;  // 0 while no page is open
++  uint32_t seconds = 0;
++  uint32_t pages = 0;
++  ReadingSessionDates dates;
++  DailyReadingStats::Session daily;
++};
+diff --git a/src/util/TextMarks.h b/src/util/TextMarks.h
+new file mode 100644
+index 000000000..edb6325c8
+--- /dev/null
++++ b/src/util/TextMarks.h
+@@ -0,0 +1,10 @@
++#pragma once
++
++// First character of a paragraph in the plain text that TextPager shows.
++// Without one it is an ordinary paragraph. Headings are written "== Title ==".
++namespace textmark {
++constexpr char TITLE = '\x01';
++constexpr char DETAIL = '\x02';  // Date and author below the title
++constexpr char QUOTE = '\x03';
++constexpr char NOTE = '\x04';  // Source and remarks at the end
++}  // namespace textmark
+-- 
+2.43.0
+

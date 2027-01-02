@@ -1,0 +1,794 @@
+From be3f7eba8803371c42768e2cc64cecdbebacb584 Mon Sep 17 00:00:00 2001
+From: pr0panfl0ete <pr0panfl0ete@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 12:07:11 +0100
+Subject: [PATCH] Wetter in der Statuszeile des Startbildschirms
+
+---
+ lib/I18n/translations/english.yaml   |  19 ++
+ lib/I18n/translations/german.yaml    |  19 ++
+ src/activities/home/HomeActivity.cpp |  74 +++++++-
+ src/activities/home/HomeActivity.h   |   5 +
+ src/components/StatsHomeUi.cpp       |  83 ++++++++-
+ src/components/StatsHomeUi.h         |   9 +-
+ src/components/icons/weatherIcons.h  |  69 ++++++++
+ src/network/HomeWeather.cpp          | 251 +++++++++++++++++++++++++++
+ src/network/HomeWeather.h            |  62 +++++++
+ 9 files changed, 588 insertions(+), 3 deletions(-)
+ create mode 100644 src/components/icons/weatherIcons.h
+ create mode 100644 src/network/HomeWeather.cpp
+ create mode 100644 src/network/HomeWeather.h
+
+diff --git a/lib/I18n/translations/english.yaml b/lib/I18n/translations/english.yaml
+index 8f07c72f3..84cdfd6e0 100644
+--- a/lib/I18n/translations/english.yaml
++++ b/lib/I18n/translations/english.yaml
+@@ -502,6 +502,25 @@ STR_HOME_STREAK: "Streak"
+ STR_HOME_PERCENT_READ: "%d%% read"
+ STR_HOME_TIME_LEFT: "%s left"
+ STR_HOME_CHAPTER_OF: "Ch. %d of %d"
++STR_WEATHER: "Weather"
++STR_WEATHER_SET_PLACE: "Set place"
++STR_WEATHER_PLACE_PROMPT: "Place or postal code"
++STR_WEATHER_REFRESH_NOW: "Refresh now"
++STR_WEATHER_CHANGE_PLACE: "Change place"
++STR_WEATHER_REMOVE: "Turn weather off"
++STR_WEATHER_NO_NETWORK: "No Wi-Fi saved"
++STR_WEATHER_NO_CONNECTION: "No Wi-Fi"
++STR_WEATHER_NO_DATA: "No data"
++STR_WEATHER_PLACE_UNKNOWN: "Place not found"
++STR_WEATHER_CLEAR: "Clear"
++STR_WEATHER_PARTLY: "Fair"
++STR_WEATHER_CLOUDY: "Cloudy"
++STR_WEATHER_FOG: "Fog"
++STR_WEATHER_DRIZZLE: "Drizzle"
++STR_WEATHER_RAIN: "Rain"
++STR_WEATHER_SNOW: "Snow"
++STR_WEATHER_SHOWERS: "Showers"
++STR_WEATHER_STORM: "Storm"
+ STR_THEME_LYRA_EXTENDED: "Lyra Extended"
+ STR_THEME_LYRA_CAROUSEL: "Lyra Carousel"
+ STR_THEME_MINIMAL: "Minimal"
+diff --git a/lib/I18n/translations/german.yaml b/lib/I18n/translations/german.yaml
+index b15094e07..c6039c94a 100644
+--- a/lib/I18n/translations/german.yaml
++++ b/lib/I18n/translations/german.yaml
+@@ -400,6 +400,25 @@ STR_HOME_STREAK: "Serie"
+ STR_HOME_PERCENT_READ: "%d %% gelesen"
+ STR_HOME_TIME_LEFT: "noch %s"
+ STR_HOME_CHAPTER_OF: "Kap. %d von %d"
++STR_WEATHER: "Wetter"
++STR_WEATHER_SET_PLACE: "Ort wählen"
++STR_WEATHER_PLACE_PROMPT: "Ort oder Postleitzahl"
++STR_WEATHER_REFRESH_NOW: "Jetzt aktualisieren"
++STR_WEATHER_CHANGE_PLACE: "Ort ändern"
++STR_WEATHER_REMOVE: "Wetter ausschalten"
++STR_WEATHER_NO_NETWORK: "Kein WLAN gespeichert"
++STR_WEATHER_NO_CONNECTION: "Kein WLAN"
++STR_WEATHER_NO_DATA: "Keine Daten"
++STR_WEATHER_PLACE_UNKNOWN: "Ort nicht gefunden"
++STR_WEATHER_CLEAR: "Klar"
++STR_WEATHER_PARTLY: "Heiter"
++STR_WEATHER_CLOUDY: "Bewölkt"
++STR_WEATHER_FOG: "Nebel"
++STR_WEATHER_DRIZZLE: "Niesel"
++STR_WEATHER_RAIN: "Regen"
++STR_WEATHER_SNOW: "Schnee"
++STR_WEATHER_SHOWERS: "Schauer"
++STR_WEATHER_STORM: "Gewitter"
+ STR_THEME_LYRA_EXTENDED: "Lyra Extended"
+ STR_THEME_LYRA_CAROUSEL: "Lyra Carousel"
+ STR_THEME_MINIMAL: "Minimal"
+diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
+index b3ecd0350..5dfdf7323 100644
+--- a/src/activities/home/HomeActivity.cpp
++++ b/src/activities/home/HomeActivity.cpp
+@@ -40,6 +40,7 @@
+ #include "RecentBooksStore.h"
+ #include "SavedItemsHomeActivity.h"
+ #include "activities/util/ConfirmationActivity.h"
++#include "activities/util/KeyboardEntryActivity.h"
+ #include "components/UITheme.h"
+ #include "components/themes/dashboard/DashboardTheme.h"
+ #include "components/themes/lyra/LyraCarouselTheme.h"
+@@ -842,7 +843,9 @@ void HomeActivity::onEnter() {
+   hasPlugins = SETTINGS.pluginsEnabled != 0;
+   if (UITheme::hasCoverGridHome()) {
+     if (UITheme::hasReadingHome()) {
+-      auto statsHome = makeUniqueNoThrow<StatsHomeUi>(renderer);
++      auto statsHome = makeUniqueNoThrow<StatsHomeUi>(renderer, weather);
++      weather.load();
++      weatherCheckPending = true;
+       statsHomeUi = statsHome.get();
+       coverGridUi = std::move(statsHome);
+     } else {
+@@ -1111,6 +1114,7 @@ void HomeActivity::updateHighlightedBookContext(const bool allowChapterTitleRead
+ void HomeActivity::onExit() {
+   Activity::onExit();
+ 
++  weather.stop();
+   coverGridUi.reset();
+   statsHomeUi = nullptr;
+   carouselMenuTouchDownIndex = -1;
+@@ -1537,7 +1541,71 @@ void HomeActivity::showBookActionMenu(const int index) {
+   });
+ }
+ 
++void HomeActivity::openWeatherMenu() {
++  if (!weather.hasPlace()) {
++    editWeatherPlace();
++    return;
++  }
++  std::string title = weather.placeName();
++  if (!weather.placeRegion().empty()) title += ", " + weather.placeRegion();
++  const char* problem = nullptr;
++  switch (weather.problem()) {
++    case HomeWeather::Problem::NoNetwork:
++      problem = tr(STR_WEATHER_NO_NETWORK);
++      break;
++    case HomeWeather::Problem::NoConnection:
++      problem = tr(STR_WEATHER_NO_CONNECTION);
++      break;
++    case HomeWeather::Problem::NoData:
++      problem = tr(STR_WEATHER_NO_DATA);
++      break;
++    case HomeWeather::Problem::PlaceUnknown:
++      problem = tr(STR_WEATHER_PLACE_UNKNOWN);
++      break;
++    case HomeWeather::Problem::None:
++      break;
++  }
++  if (problem) title += std::string(" – ") + problem;
++  const std::vector<std::string> options = {tr(STR_WEATHER_REFRESH_NOW), tr(STR_WEATHER_CHANGE_PLACE),
++                                            tr(STR_WEATHER_REMOVE)};
++  quickActionsPopup.show(title.c_str(), options, 0, [this](const int choice) {
++    if (choice == 0) {
++      weather.start(true);
++    } else if (choice == 1) {
++      editWeatherPlace();
++    } else {
++      weather.setPlace("");
++    }
++  });
++  requestUpdate();
++}
++
++void HomeActivity::editWeatherPlace() {
++  weather.stop();
++  startActivityForResult(std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_WEATHER_PLACE_PROMPT),
++                                                                 weather.placeName(), 48, InputType::Text),
++                         [this](const ActivityResult& result) {
++                           if (!result.isCancelled) {
++                             weather.setPlace(std::get<KeyboardResult>(result.data).text);
++                             weather.start(true);
++                           }
++                           requestUpdate();
++                         });
++}
++
+ void HomeActivity::loop() {
++  int touchX = 0;
++  int touchY = 0;
++  if (weatherCheckPending) {
++    // After the first paint was queued: starting the radio must not delay Home.
++    weatherCheckPending = false;
++    weather.start(false);
++  }
++  if (statsHomeUi && weather.poll(!quickActionsPopup.isActive() && !mappedInput.wasScreenTouchDown(touchX, touchY)) ==
++                         HomeWeather::Event::Repaint) {
++    requestUpdate();
++  }
++
+   if (quickActionsLongPowerHandled) {
+     if (!mappedInput.isPressed(MappedInputManager::Button::Power)) {
+       quickActionsLongPowerHandled = false;
+@@ -1562,6 +1630,10 @@ void HomeActivity::loop() {
+   if (coverGridUi) {
+     const int touched = coverGridUi->selectedAction(mappedInput);
+     if (coverGridUi->app.invalidated()) requestUpdate();
++    if (statsHomeUi && touched == StatsHomeUi::WEATHER_ACTION) {
++      openWeatherMenu();
++      return;
++    }
+     if (touched >= 0 && touched < getMenuItemCount()) {
+       selectorIndex = touched;
+       activateCoverGridSelection();
+diff --git a/src/activities/home/HomeActivity.h b/src/activities/home/HomeActivity.h
+index 1ffcfcfe4..f929d5d59 100644
+--- a/src/activities/home/HomeActivity.h
++++ b/src/activities/home/HomeActivity.h
+@@ -17,6 +17,7 @@
+ #include "components/CoverGridHomeUi.h"
+ #include "components/OptionPopup.h"
+ #include "components/StatsHomeUi.h"
++#include "network/HomeWeather.h"
+ #include "util/ButtonNavigator.h"
+ 
+ struct RecentBook;
+@@ -40,6 +41,8 @@ class HomeActivity final : public Activity {
+   ButtonNavigator buttonNavigator;
+   std::unique_ptr<CoverGridHomeUi> coverGridUi;
+   StatsHomeUi* statsHomeUi = nullptr;  // Set when coverGridUi is the statistics Home; owned there
++  HomeWeather weather;
++  bool weatherCheckPending = false;
+   bool gridHasContinueReading = false;
+   int selectorIndex = 0;
+   int lastCarouselBookIndex = 0;  // remembered position when leaving carousel row
+@@ -144,6 +147,8 @@ class HomeActivity final : public Activity {
+   bool loadCoverGridThumbnails();
+   void activateCoverGridSelection();
+   void loadReadingHomeStats();
++  void openWeatherMenu();
++  void editWeatherPlace();
+   bool handleCoverLongPress();
+   void showBookActionMenu(int index);
+   void reloadAfterBookAction(const std::string& bookPath);
+diff --git a/src/components/StatsHomeUi.cpp b/src/components/StatsHomeUi.cpp
+index 38bc7b07d..8ff9148b7 100644
+--- a/src/components/StatsHomeUi.cpp
++++ b/src/components/StatsHomeUi.cpp
+@@ -9,10 +9,13 @@
+ #include <algorithm>
+ #include <cstdio>
+ 
++#include "CrossPointSettings.h"
+ #include "MappedInputManager.h"
++#include "UiAppHelpers.h"
+ #include "UITheme.h"
+ #include "activities/reader/DailyReadingStats.h"
+ #include "activities/reader/ReadingStatsUtils.h"
++#include "components/icons/weatherIcons.h"
+ #include "fontIds.h"
+ 
+ namespace fui = freeink::ui;
+@@ -43,6 +46,39 @@ void drawCentered(const GfxRenderer& renderer, const int font, const int x, cons
+                     true, style);
+ }
+ 
++const char* problemText(const HomeWeather::Problem problem) {
++  switch (problem) {
++    case HomeWeather::Problem::NoNetwork:
++    case HomeWeather::Problem::NoConnection:
++      return tr(STR_WEATHER_NO_CONNECTION);
++    case HomeWeather::Problem::NoData:
++      return tr(STR_WEATHER_NO_DATA);
++    case HomeWeather::Problem::PlaceUnknown:
++      return tr(STR_WEATHER_PLACE_UNKNOWN);
++    case HomeWeather::Problem::None:
++      break;
++  }
++  return "–";
++}
++
++struct WeatherLook {
++  const freeink::Icon& icon;
++  StrId label;
++};
++
++// WMO weather interpretation codes, grouped to what a small symbol can tell apart.
++WeatherLook weatherLook(const int code, const bool day) {
++  if (code <= 0) return {day ? icon_weather_sun_24 : icon_weather_moon_24, StrId::STR_WEATHER_CLEAR};
++  if (code <= 2) return {day ? icon_weather_partly_24 : icon_weather_partly_night_24, StrId::STR_WEATHER_PARTLY};
++  if (code == 45 || code == 48) return {icon_weather_fog_24, StrId::STR_WEATHER_FOG};
++  if (code >= 51 && code <= 57) return {icon_weather_rain_24, StrId::STR_WEATHER_DRIZZLE};
++  if (code >= 61 && code <= 67) return {icon_weather_rain_24, StrId::STR_WEATHER_RAIN};
++  if ((code >= 71 && code <= 77) || code == 85 || code == 86) return {icon_weather_snow_24, StrId::STR_WEATHER_SNOW};
++  if (code >= 80 && code <= 82) return {icon_weather_rain_24, StrId::STR_WEATHER_SHOWERS};
++  if (code >= 95) return {icon_weather_storm_24, StrId::STR_WEATHER_STORM};
++  return {icon_weather_cloud_24, StrId::STR_WEATHER_CLOUDY};
++}
++
+ int percentOf(const float progress) { return std::clamp(static_cast<int>(progress + 0.5f), 0, 100); }
+ }  // namespace
+ 
+@@ -114,7 +150,6 @@ void StatsHomeUi::draw(UiScreen& screen) {
+   const fui::Rect tabRect{static_cast<int16_t>(tabLeft), static_cast<int16_t>(fitted[1]),
+                           static_cast<int16_t>(std::max(0, tabRight - tabLeft)), static_cast<int16_t>(fitted[3])};
+   drawTabs(screen, tabRect);
+-  GUI.drawHeader(renderer, header, nullptr);
+ 
+   const auto rule = [&](const int y) { renderer.drawLine(left, y, left + width - 1, y); };
+   const auto section = [&](const int y, const int height) {
+@@ -126,6 +161,7 @@ void StatsHomeUi::draw(UiScreen& screen) {
+   const int statusSize = SETTINGS.displayStatusBarTextSize < 3 ? SETTINGS.displayStatusBarTextSize : 0;
+   int y = UITheme::getTopStatusBarY(renderer) + renderer.getLineHeight(SMALL_FONT_ID) + 5 * statusSize + 8;
+   const int contentBottom = tabRect.y - 4;
++  drawStatusRow(screen, header.y, header.x, header.x + header.width, y);
+   rule(y);
+   y += SECTION_GAP;
+ 
+@@ -187,6 +223,51 @@ void StatsHomeUi::draw(UiScreen& screen) {
+   if (drawCoverRow) drawCovers(screen, section(y, coverH + coverLabelH), coverW, coverH);
+ }
+ 
++void StatsHomeUi::drawStatusRow(UiScreen& screen, const int headerY, const int left, const int right,
++                                const int bottom) {
++  constexpr int ICON_SIZE = 24;
++  constexpr int EDGE = 16;  // Ends with the rules below
++  constexpr int ROOM_FOR_ITEMS = 300;
++  const freeink::Icon* icon = &icon_weather_cloud_24;
++  char text[64];
++  if (!weather.hasPlace()) {
++    snprintf(text, sizeof(text), "%s", tr(STR_WEATHER_SET_PLACE));
++  } else if (!weather.hasReading()) {
++    snprintf(text, sizeof(text), "%s", weather.busy() ? "…" : problemText(weather.problem()));
++  } else {
++    const auto& now = weather.conditions();
++    const auto look = weatherLook(now.code, now.isDay);
++    icon = &look.icon;
++    const int temperature = snprintf(text, sizeof(text), "%d°", now.temperature);
++    char detail[32];
++    if (weather.busy()) {
++      snprintf(detail, sizeof(detail), "…");
++    } else if (weather.isOld()) {
++      // An old reading must not pass for the current weather.
++      const int64_t local = now.observedAt + (static_cast<int64_t>(SETTINGS.clockUtcOffsetQ) - 48) * 15 * 60;
++      snprintf(detail, sizeof(detail), "(%02d:%02d)", static_cast<int>(local / 3600 % 24),
++               static_cast<int>(local / 60 % 60));
++    } else {
++      snprintf(detail, sizeof(detail), "%s", I18N.get(look.label));
++    }
++    snprintf(text + temperature, sizeof(text) - temperature, " %s", detail);
++    const int full = ICON_SIZE + 4 + renderer.getTextWidth(SMALL_FONT_ID, text);
++    // Larger status text needs the room: keep the symbol and the temperature.
++    if (right - left - full - EDGE < ROOM_FOR_ITEMS && !weather.isOld()) text[temperature] = '\0';
++  }
++  const int textWidth = renderer.getTextWidth(SMALL_FONT_ID, text);
++  const int x = right - EDGE - textWidth - 4 - ICON_SIZE;
++  const Rect items{left, headerY, x - 4 - left, bottom - headerY};
++  GUI.drawDisplayStatusBar(renderer, headerY, &items);
++
++  const int centerY = UITheme::getTopStatusBarY(renderer) + (bottom - 8 - UITheme::getTopStatusBarY(renderer)) / 2;
++  drawLucideIcon(renderer, *icon, x, std::max(0, centerY - ICON_SIZE / 2));
++  renderer.drawText(SMALL_FONT_ID, x + ICON_SIZE + 4, centerY + 1 - renderer.getLineHeight(SMALL_FONT_ID) / 2, text);
++  screen.frame().hit(fui::Rect{static_cast<int16_t>(x - 8), 0, static_cast<int16_t>(right - x + 8),
++                               static_cast<int16_t>(bottom + 6)},
++                     SELECT, static_cast<int16_t>(WEATHER_ACTION), fui::InputTouch);
++}
++
+ void StatsHomeUi::drawProgressBar(const int x, const int y, const int width, const int height, const float percent) {
+   renderer.fillRectDither(x, y, width, height, Color::LightGray);
+   const int filled = width * percentOf(percent) / 100;
+diff --git a/src/components/StatsHomeUi.h b/src/components/StatsHomeUi.h
+index 5544c38a0..bcfad6fec 100644
+--- a/src/components/StatsHomeUi.h
++++ b/src/components/StatsHomeUi.h
+@@ -6,6 +6,7 @@
+ #include "CoverGridHomeUi.h"
+ #include "activities/reader/BookReadingStats.h"
+ #include "activities/reader/GlobalReadingStats.h"
++#include "network/HomeWeather.h"
+ 
+ // Book details gathered by HomeActivity before the first paint.
+ struct ReadingHomeData {
+@@ -24,7 +25,10 @@ struct ReadingHomeData {
+ // cover grid Home.
+ class StatsHomeUi final : public CoverGridHomeUi {
+  public:
+-  explicit StatsHomeUi(GfxRenderer& renderer) : CoverGridHomeUi(renderer) {}
++  // Selection value reported when the weather in the status row is tapped.
++  static constexpr int WEATHER_ACTION = 1000;
++
++  StatsHomeUi(GfxRenderer& renderer, const HomeWeather& weather) : CoverGridHomeUi(renderer), weather(weather) {}
+   int maxBooks() const override { return ReadingHomeData::BOOKS; }
+   // Call after begin(): replaces the icon row and reads the daily counters.
+   void setData(const ReadingHomeData& value, const GlobalReadingStats& globalStats);
+@@ -35,6 +39,8 @@ class StatsHomeUi final : public CoverGridHomeUi {
+ 
+   void draw(UiScreen& screen) override;
+   void loadWeek(const GlobalReadingStats& globalStats);
++  // Status row with the weather on its right; the configured items share the rest.
++  void drawStatusRow(UiScreen& screen, int headerY, int left, int right, int bottom);
+   void drawFeatured(UiScreen& screen, freeink::ui::Rect rect, int coverHeight);
+   void drawFigures(freeink::ui::Rect rect);
+   void drawWeekChart(freeink::ui::Rect rect);
+@@ -42,6 +48,7 @@ class StatsHomeUi final : public CoverGridHomeUi {
+   void drawProgressBar(int x, int y, int width, int height, float percent);
+   bool timeLeft(uint32_t& seconds) const;
+ 
++  const HomeWeather& weather;
+   ReadingHomeData data;
+   std::array<uint32_t, WEEK_DAYS> weekSeconds{};  // Monday first
+   int todayIndex = -1;                            // Weekday, or -1 without a valid clock
+diff --git a/src/components/icons/weatherIcons.h b/src/components/icons/weatherIcons.h
+new file mode 100644
+index 000000000..0ef660b95
+--- /dev/null
++++ b/src/components/icons/weatherIcons.h
+@@ -0,0 +1,69 @@
++#pragma once
++
++#include <Icon.h>
++#include <cstdint>
++
++// 24x24 weather symbols for the Home status row; 0 bits are ink.
++inline constexpr uint8_t icon_weather_sun_24_bits[] = {
++    0xFF, 0xE7, 0xFF, 0xFF, 0xE7, 0xFF, 0xFF, 0xE7, 0xFF, 0xF7, 0xE7, 0xEF, 0xE3, 0xE7, 0xC7, 0xF1, 0xE7, 0x8F,
++    0xF8, 0xFF, 0x1F, 0xFC, 0x81, 0x3F, 0xFF, 0x00, 0xFF, 0xFE, 0x3C, 0x7F, 0xFE, 0x7E, 0x7F, 0x02, 0x7E, 0x40,
++    0x02, 0x7E, 0x40, 0xFE, 0x7E, 0x7F, 0xFE, 0x3C, 0x7F, 0xFF, 0x00, 0xFF, 0xFC, 0x81, 0x3F, 0xF8, 0xFF, 0x1F,
++    0xF1, 0xE7, 0x8F, 0xE3, 0xE7, 0xC7, 0xF7, 0xE7, 0xEF, 0xFF, 0xE7, 0xFF, 0xFF, 0xE7, 0xFF, 0xFF, 0xE7, 0xFF,
++};
++inline constexpr freeink::Icon icon_weather_sun_24 = {24, 24, 12, icon_weather_sun_24_bits};
++inline constexpr uint8_t icon_weather_moon_24_bits[] = {
++    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE, 0x3F, 0xFF, 0xFC, 0x7F, 0xFF,
++    0xF8, 0x7F, 0xFF, 0xF0, 0x7F, 0xFF, 0xE2, 0x7F, 0xFF, 0xE6, 0x7F, 0xFF, 0xE6, 0x7F, 0xFF, 0xE6, 0x7F, 0xFF,
++    0xC7, 0x3F, 0xFF, 0xE7, 0x1F, 0xFF, 0xE7, 0x8F, 0xFF, 0xE7, 0xC3, 0xEF, 0xE3, 0xE0, 0x0F, 0xF1, 0xF8, 0x1F,
++    0xF8, 0xFE, 0x3F, 0xFC, 0x18, 0x7F, 0xFE, 0x00, 0xFF, 0xFF, 0xC7, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++};
++inline constexpr freeink::Icon icon_weather_moon_24 = {24, 24, 12, icon_weather_moon_24_bits};
++inline constexpr uint8_t icon_weather_partly_24_bits[] = {
++    0xFF, 0xFC, 0xFF, 0xFF, 0x3C, 0xF9, 0xFF, 0x1C, 0xF1, 0xFF, 0x8E, 0xE3, 0xFF, 0xC8, 0x27, 0xFF, 0xF0, 0x1F,
++    0xFF, 0xE3, 0x8F, 0xFC, 0x67, 0xCF, 0xF8, 0x27, 0xC0, 0xFD, 0x07, 0xC8, 0xFF, 0x01, 0x8F, 0xFE, 0x38, 0x1F,
++    0xFC, 0x7C, 0x27, 0xFC, 0xFE, 0x63, 0xF0, 0xFE, 0x71, 0xE3, 0xFE, 0x39, 0xE7, 0xFF, 0x9F, 0xCF, 0xFF, 0x9F,
++    0xC7, 0xFF, 0x9F, 0xE7, 0xFF, 0x9F, 0xE0, 0x00, 0x3F, 0xF8, 0x00, 0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++};
++inline constexpr freeink::Icon icon_weather_partly_24 = {24, 24, 12, icon_weather_partly_24_bits};
++inline constexpr uint8_t icon_weather_partly_night_24_bits[] = {
++    0xFF, 0xFF, 0xFF, 0xFF, 0xFE, 0xFF, 0xFF, 0xF8, 0xFF, 0xFF, 0xF1, 0xFF, 0xFF, 0xF1, 0xFF, 0xFF, 0xE1, 0xFF,
++    0xFF, 0xE0, 0xFF, 0xFF, 0xE4, 0xFF, 0xFF, 0xE4, 0x7F, 0xFF, 0xC2, 0x1B, 0xFF, 0x01, 0x03, 0xFE, 0x20, 0x07,
++    0xFC, 0x78, 0x0F, 0xFC, 0xFC, 0xFF, 0xF0, 0xFC, 0xFF, 0xE3, 0xFE, 0x3F, 0xC7, 0xFF, 0x3F, 0xCF, 0xFF, 0x3F,
++    0xC7, 0xFF, 0x3F, 0xE0, 0x00, 0x3F, 0xF0, 0x00, 0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++};
++inline constexpr freeink::Icon icon_weather_partly_night_24 = {24, 24, 12, icon_weather_partly_night_24_bits};
++inline constexpr uint8_t icon_weather_cloud_24_bits[] = {
++    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++    0xFF, 0xC0, 0xFF, 0xFF, 0x80, 0x3F, 0xFF, 0x3F, 0x3F, 0xFE, 0x3F, 0x1F, 0xFE, 0x7F, 0x9F, 0xF8, 0x7F, 0x8F,
++    0xF1, 0xFF, 0xC7, 0xE3, 0xFF, 0xE3, 0xE7, 0xFF, 0xF3, 0xE7, 0xFF, 0xF3, 0xE3, 0xFF, 0xE3, 0xF1, 0xFF, 0xC7,
++    0xF8, 0x00, 0x0F, 0xFE, 0x00, 0x1F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++};
++inline constexpr freeink::Icon icon_weather_cloud_24 = {24, 24, 12, icon_weather_cloud_24_bits};
++inline constexpr uint8_t icon_weather_fog_24_bits[] = {
++    0xFF, 0xFF, 0xFF, 0xFF, 0xE1, 0xFF, 0xFF, 0x80, 0x7F, 0xFF, 0x1E, 0x3F, 0xFF, 0x3F, 0x1F, 0xFE, 0x7F, 0x9F,
++    0xF8, 0x7F, 0x9F, 0xF0, 0xFF, 0x87, 0xE3, 0xFF, 0xC7, 0xE7, 0xFF, 0xF3, 0xE7, 0xFF, 0xF3, 0xE7, 0xFF, 0xF3,
++    0xE3, 0xFF, 0xE3, 0xF0, 0x00, 0x07, 0xF8, 0x00, 0x0F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++    0xE0, 0x00, 0x07, 0xE0, 0x00, 0x07, 0xFF, 0xFF, 0xFF, 0xFC, 0x00, 0x3F, 0xF8, 0x00, 0x1F, 0xFF, 0xFF, 0xFF,
++};
++inline constexpr freeink::Icon icon_weather_fog_24 = {24, 24, 12, icon_weather_fog_24_bits};
++inline constexpr uint8_t icon_weather_rain_24_bits[] = {
++    0xFF, 0xFF, 0xFF, 0xFF, 0xE1, 0xFF, 0xFF, 0x80, 0x7F, 0xFF, 0x1E, 0x3F, 0xFF, 0x3F, 0x1F, 0xFE, 0x7F, 0x9F,
++    0xF8, 0x7F, 0x9F, 0xF0, 0xFF, 0x87, 0xE3, 0xFF, 0xC7, 0xE7, 0xFF, 0xF3, 0xE7, 0xFF, 0xF3, 0xE7, 0xFF, 0xF3,
++    0xE3, 0xFF, 0xE3, 0xF0, 0x00, 0x07, 0xF8, 0x00, 0x0F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE, 0xF7, 0xBF,
++    0xFC, 0x63, 0x1F, 0xFC, 0xE7, 0x3F, 0xFC, 0xE7, 0x3F, 0xF9, 0xCE, 0x7F, 0xF9, 0xCE, 0x7F, 0xFF, 0xFF, 0xFF,
++};
++inline constexpr freeink::Icon icon_weather_rain_24 = {24, 24, 12, icon_weather_rain_24_bits};
++inline constexpr uint8_t icon_weather_snow_24_bits[] = {
++    0xFF, 0xFF, 0xFF, 0xFF, 0xE1, 0xFF, 0xFF, 0x80, 0x7F, 0xFF, 0x1E, 0x3F, 0xFF, 0x3F, 0x1F, 0xFE, 0x7F, 0x9F,
++    0xF8, 0x7F, 0x9F, 0xF0, 0xFF, 0x87, 0xE3, 0xFF, 0xC7, 0xE7, 0xFF, 0xF3, 0xE7, 0xFF, 0xF3, 0xE7, 0xFF, 0xF3,
++    0xE3, 0xFF, 0xE3, 0xF0, 0x00, 0x07, 0xF8, 0x00, 0x0F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFC, 0xE7, 0x3F,
++    0xFC, 0xE7, 0x3F, 0xFC, 0xE7, 0x3F, 0xFF, 0xFF, 0xFF, 0xFF, 0x18, 0xFF, 0xFF, 0x18, 0xFF, 0xFF, 0xFF, 0xFF,
++};
++inline constexpr freeink::Icon icon_weather_snow_24 = {24, 24, 12, icon_weather_snow_24_bits};
++inline constexpr uint8_t icon_weather_storm_24_bits[] = {
++    0xFF, 0xFF, 0xFF, 0xFF, 0xE1, 0xFF, 0xFF, 0x80, 0x7F, 0xFF, 0x1E, 0x3F, 0xFF, 0x3F, 0x1F, 0xFE, 0x7F, 0x9F,
++    0xF8, 0x7F, 0x9F, 0xF0, 0xFF, 0x87, 0xE3, 0xFF, 0xC7, 0xE7, 0xFF, 0xF3, 0xE7, 0xFF, 0xF3, 0xE7, 0xFF, 0xF3,
++    0xE3, 0xFB, 0xE3, 0xF0, 0x00, 0x07, 0xF8, 0x00, 0x0F, 0xFF, 0xC7, 0xFF, 0xFF, 0xCF, 0xFF, 0xFF, 0x83, 0xFF,
++    0xFF, 0x01, 0xFF, 0xFF, 0x83, 0xFF, 0xFF, 0xE7, 0xFF, 0xFF, 0xC7, 0xFF, 0xFF, 0x8F, 0xFF, 0xFF, 0x9F, 0xFF,
++};
++inline constexpr freeink::Icon icon_weather_storm_24 = {24, 24, 12, icon_weather_storm_24_bits};
+diff --git a/src/network/HomeWeather.cpp b/src/network/HomeWeather.cpp
+new file mode 100644
+index 000000000..0c367adb4
+--- /dev/null
++++ b/src/network/HomeWeather.cpp
+@@ -0,0 +1,251 @@
++#include "HomeWeather.h"
++
++#include <ArduinoJson.h>
++#include <HalPowerManager.h>
++#include <HalStorage.h>
++#include <Logging.h>
++#include <TrustedTime.h>
++#include <WiFi.h>
++
++#include <cmath>
++#include <cstdio>
++
++#include "HttpDownloader.h"
++#include "WifiCredentialStore.h"
++#include "WifiUtils.h"
++
++namespace {
++constexpr char PATH[] = "/.crosspoint/home_weather.json";
++constexpr size_t MAX_FILE_BYTES = 1024;
++constexpr size_t MAX_RESPONSE_BYTES = 16384;  // Cities list all their postal codes
++constexpr int64_t REFRESH_SECONDS = 60 * 60;
++constexpr int64_t RETRY_SECONDS = 30 * 60;
++constexpr int64_t OLD_SECONDS = 3 * 60 * 60;
++constexpr int64_t EXPIRED_SECONDS = 24 * 60 * 60;
++constexpr uint32_t JOIN_TIMEOUT_MS = 12000;
++[[maybe_unused]] constexpr uint16_t MIN_BATTERY_PERCENT = 15;
++
++std::string encodeQuery(const std::string& value) {
++  static constexpr char HEX_DIGITS[] = "0123456789ABCDEF";
++  std::string out;
++  out.reserve(value.size() * 3);
++  for (const char raw : value) {
++    const auto c = static_cast<unsigned char>(raw);
++    if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-' || c == '.') {
++      out += raw;
++    } else {
++      out += '%';
++      out += HEX_DIGITS[c >> 4];
++      out += HEX_DIGITS[c & 15];
++    }
++  }
++  return out;
++}
++
++bool request(const std::string& url, JsonDocument& doc) {
++  std::string body;
++  HttpDownloader::DownloadOptions options;
++  options.transport = HttpDownloader::Transport::WOLFSSL;
++  options.maxBytes = MAX_RESPONSE_BYTES;
++  const auto result = HttpDownloader::streamUrl(
++      url,
++      [&body](const uint8_t* data, const size_t length) {
++        if (body.size() + length > MAX_RESPONSE_BYTES) return false;
++        body.append(reinterpret_cast<const char*>(data), length);
++        return true;
++      },
++      nullptr, "", "", options);
++  if (result != HttpDownloader::OK) {
++    LOG_ERR("WTHR", "Request failed: %d", static_cast<int>(result));
++    return false;
++  }
++  const auto error = deserializeJson(doc, body);
++  if (error) LOG_ERR("WTHR", "Invalid response: %s", error.c_str());
++  return !error;
++}
++}  // namespace
++
++void HomeWeather::load() {
++  if (!Storage.exists(PATH)) return;
++  std::string raw;
++  JsonDocument doc;
++  if (!Storage.readFileToString("WTHR", PATH, MAX_FILE_BYTES, raw) || deserializeJson(doc, raw)) {
++    LOG_ERR("WTHR", "Cannot read saved weather");
++    return;
++  }
++  place = doc["place"] | "";
++  region = doc["region"] | "";
++  located = doc["located"] | false;
++  latitude = doc["lat"] | 0.0f;
++  longitude = doc["lon"] | 0.0f;
++  current.temperature = doc["temp"] | 0;
++  current.code = doc["code"] | 0;
++  current.isDay = doc["day"] | true;
++  current.observedAt = doc["at"] | static_cast<int64_t>(0);
++  lastAttempt = doc["tried"] | static_cast<int64_t>(0);
++}
++
++bool HomeWeather::save() const {
++  JsonDocument doc;
++  doc["place"] = place;
++  doc["region"] = region;
++  doc["located"] = located;
++  doc["lat"] = latitude;
++  doc["lon"] = longitude;
++  doc["temp"] = current.temperature;
++  doc["code"] = current.code;
++  doc["day"] = current.isDay;
++  doc["at"] = current.observedAt;
++  doc["tried"] = lastAttempt;
++  String out;
++  serializeJson(doc, out);
++  Storage.mkdir("/.crosspoint");
++  const bool saved = Storage.writeFile(PATH, out);
++  if (!saved) LOG_ERR("WTHR", "Cannot save weather");
++  return saved;
++}
++
++void HomeWeather::setPlace(const std::string& name) {
++  stop();
++  const size_t first = name.find_first_not_of(' ');
++  place = first == std::string::npos ? "" : name.substr(first, name.find_last_not_of(' ') - first + 1);
++  region.clear();
++  located = false;
++  current = {};
++  lastAttempt = 0;
++  lastProblem = Problem::None;
++  save();
++}
++
++bool HomeWeather::hasReading() const {
++  if (current.observedAt == 0) return false;
++  const int64_t now = trustedtime::wallNow();
++  return now == 0 || now - current.observedAt < EXPIRED_SECONDS;
++}
++
++bool HomeWeather::isOld() const {
++  const int64_t now = trustedtime::wallNow();
++  return now != 0 && now - current.observedAt >= OLD_SECONDS;
++}
++
++bool HomeWeather::start(const bool requestedByUser) {
++  if (busy() || place.empty()) return false;
++  if (!requestedByUser) {
++    const int64_t now = trustedtime::wallNow();
++    // Without a clock the age is unknown, so only a missing reading is fetched.
++    if (now == 0 ? lastAttempt != 0 || current.observedAt != 0
++                 : (now >= current.observedAt && now - current.observedAt < REFRESH_SECONDS) ||
++                       (now >= lastAttempt && now - lastAttempt < RETRY_SECONDS)) {
++      return false;
++    }
++#ifndef SIMULATOR
++    uint16_t battery = 0;
++    if (powerManager.readBatteryPercentage(battery) && battery < MIN_BATTERY_PERCENT) return false;
++#endif
++  }
++  lastProblem = Problem::None;
++  if (hasActiveStationWifiConnection()) {
++    ownsConnection = false;
++    step = Step::Requesting;
++    return true;
++  }
++  if (WiFi.getMode() != WIFI_MODE_NULL) return false;  // Another feature is using the radio
++
++  auto credential = WIFI_STORE.findCredential(WIFI_STORE.getLastConnectedSsid());
++  if (!credential) credential = WIFI_STORE.getCredentialAt(0);
++  if (!credential) {
++    lastProblem = Problem::NoNetwork;
++    return false;
++  }
++  WiFi.persistent(false);
++  if (!WiFi.mode(WIFI_STA)) {
++    LOG_ERR("WTHR", "Cannot enable Wi-Fi");
++    lastProblem = Problem::NoConnection;
++    return false;
++  }
++  ownsConnection = true;
++  WiFi.begin(credential->ssid.c_str(), credential->password.c_str());
++  joinStarted = millis();
++  step = Step::Joining;
++  return true;
++}
++
++HomeWeather::Event HomeWeather::poll(const bool inputIdle) {
++  if (step == Step::Joining) {
++    if (hasActiveStationWifiConnection()) {
++      step = Step::Requesting;
++    } else if (millis() - joinStarted >= JOIN_TIMEOUT_MS) {
++      LOG_INF("WTHR", "Wi-Fi join failed");
++      finish(Problem::NoConnection);
++      return Event::Repaint;
++    }
++    return Event::None;
++  }
++  if (step != Step::Requesting || !inputIdle) return Event::None;
++
++  if (!hasActiveStationWifiConnection()) {
++    finish(Problem::NoConnection);
++  } else if (!located && !fetchPlace()) {
++    finish(lastProblem == Problem::PlaceUnknown ? Problem::PlaceUnknown : Problem::NoData);
++  } else {
++    finish(fetchConditions() ? Problem::None : Problem::NoData);
++  }
++  return Event::Repaint;
++}
++
++void HomeWeather::stop() {
++  if (ownsConnection) {
++    WiFi.disconnect(true);
++    WiFi.mode(WIFI_OFF);
++    ownsConnection = false;
++  }
++  step = Step::Idle;
++}
++
++void HomeWeather::finish(const Problem problem) {
++  stop();
++  lastProblem = problem;
++  lastAttempt = trustedtime::wallNow();
++  if (lastAttempt == 0) lastAttempt = 1;
++  save();
++}
++
++bool HomeWeather::fetchPlace() {
++  JsonDocument doc;
++  if (!request("https://geocoding-api.open-meteo.com/v1/search?count=1&language=de&format=json&name=" +
++                   encodeQuery(place),
++               doc)) {
++    return false;
++  }
++  const JsonObjectConst match = doc["results"][0];
++  if (match.isNull() || !match["latitude"].is<float>() || !match["longitude"].is<float>()) {
++    LOG_INF("WTHR", "Place not found");
++    lastProblem = Problem::PlaceUnknown;
++    return false;
++  }
++  latitude = match["latitude"];
++  longitude = match["longitude"];
++  place = match["name"] | place.c_str();
++  region = match["admin1"] | (match["country"] | "");
++  located = true;
++  return true;
++}
++
++bool HomeWeather::fetchConditions() {
++  // Two decimals are about a kilometre: enough for weather, no exact address.
++  char url[176];
++  snprintf(url, sizeof(url),
++           "https://api.open-meteo.com/v1/forecast?latitude=%.2f&longitude=%.2f"
++           "&current=temperature_2m,weather_code,is_day&timeformat=unixtime&forecast_days=1",
++           static_cast<double>(latitude), static_cast<double>(longitude));
++  JsonDocument doc;
++  if (!request(url, doc)) return false;
++  const JsonObjectConst now = doc["current"];
++  if (!now["temperature_2m"].is<float>() || !now["weather_code"].is<int>()) return false;
++  current.temperature = static_cast<int>(lroundf(now["temperature_2m"].as<float>()));
++  current.code = static_cast<uint8_t>(now["weather_code"].as<int>());
++  current.isDay = (now["is_day"] | 1) != 0;
++  const int64_t clock = trustedtime::wallNow();
++  current.observedAt = clock != 0 ? clock : now["time"] | static_cast<int64_t>(1);
++  return true;
++}
+diff --git a/src/network/HomeWeather.h b/src/network/HomeWeather.h
+new file mode 100644
+index 000000000..dfcdc02ce
+--- /dev/null
++++ b/src/network/HomeWeather.h
+@@ -0,0 +1,62 @@
++#pragma once
++
++#include <cstdint>
++#include <string>
++
++// Current conditions for the reading-statistics Home, from open-meteo.com
++// (free for private use, no account). The place is entered on the device and
++// stays on the SD card.
++class HomeWeather {
++ public:
++  enum class Step : uint8_t { Idle, Joining, Requesting };
++  enum class Event : uint8_t { None, Repaint };
++  enum class Problem : uint8_t { None, NoNetwork, NoConnection, NoData, PlaceUnknown };
++
++  struct Conditions {
++    int temperature = 0;  // Celsius
++    uint8_t code = 0;     // WMO weather code
++    bool isDay = true;
++    int64_t observedAt = 0;  // UTC seconds; 0 when there is no reading
++  };
++
++  void load();
++  // Forgets the previous coordinates and reading. An empty name switches the weather off.
++  void setPlace(const std::string& name);
++  bool hasPlace() const { return !place.empty(); }
++  const std::string& placeName() const { return place; }
++  const std::string& placeRegion() const { return region; }
++  const Conditions& conditions() const { return current; }
++  // Younger than a day, or without a clock to tell.
++  bool hasReading() const;
++  // Older than three hours: the time of the reading should be shown with it.
++  bool isOld() const;
++  Problem problem() const { return lastProblem; }
++  bool busy() const { return step != Step::Idle; }
++
++  // Starts a refresh. Automatic refreshes wait an hour after a reading, half
++  // an hour after a failure, and skip a nearly empty battery.
++  bool start(bool requestedByUser);
++  // Call from the activity loop. Joining Wi-Fi is asynchronous; the two short
++  // requests block only while no finger is on the screen.
++  Event poll(bool inputIdle);
++  // Ends a running refresh and releases a connection that start() opened.
++  void stop();
++
++ private:
++  bool save() const;
++  bool fetchPlace();
++  bool fetchConditions();
++  void finish(Problem problem);
++
++  std::string place;
++  std::string region;
++  bool located = false;
++  float latitude = 0;
++  float longitude = 0;
++  Conditions current;
++  int64_t lastAttempt = 0;
++  Step step = Step::Idle;
++  Problem lastProblem = Problem::None;
++  bool ownsConnection = false;
++  uint32_t joinStarted = 0;
++};
+-- 
+2.43.0
+

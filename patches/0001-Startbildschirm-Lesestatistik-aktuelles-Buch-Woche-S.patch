@@ -1,0 +1,1015 @@
+From 99dab974efbf99d5fe558a7b554f6d8aca241e0a Mon Sep 17 00:00:00 2001
+From: pr0panfl0ete <pr0panfl0ete@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 02:39:12 +0100
+Subject: [PATCH 1/2] Startbildschirm Lesestatistik: aktuelles Buch, Woche,
+ Serie und letzte Cover
+
+---
+ lib/I18n/translations/english.yaml   |   6 +
+ lib/I18n/translations/german.yaml    |   6 +
+ platformio.ini                       |   2 +-
+ src/CrossPointSettings.cpp           |   2 +-
+ src/CrossPointSettings.h             |   4 +-
+ src/SettingsList.cpp                 |   6 +-
+ src/SettingsList.h                   |   1 +
+ src/activities/home/HomeActivity.cpp | 130 +++++++----
+ src/activities/home/HomeActivity.h   |   3 +
+ src/components/CoverGridHomeUi.cpp   |  45 +++-
+ src/components/CoverGridHomeUi.h     |  22 +-
+ src/components/StatsHomeUi.cpp       | 334 +++++++++++++++++++++++++++
+ src/components/StatsHomeUi.h         |  51 ++++
+ src/components/UITheme.cpp           |  10 +-
+ src/components/UITheme.h             |   2 +
+ src/network/CrossPointWebServer.cpp  |   5 +-
+ 16 files changed, 567 insertions(+), 62 deletions(-)
+ create mode 100644 src/components/StatsHomeUi.cpp
+ create mode 100644 src/components/StatsHomeUi.h
+
+diff --git a/lib/I18n/translations/english.yaml b/lib/I18n/translations/english.yaml
+index 4fa47c85d..f1d0b8e7d 100644
+--- a/lib/I18n/translations/english.yaml
++++ b/lib/I18n/translations/english.yaml
+@@ -496,6 +496,12 @@ STR_THEME_CLASSIC: "Classic"
+ STR_THEME_LYRA: "Lyra"
+ STR_THEME_ROUNDEDRAFF: "RoundedRaff"
+ STR_THEME_COVER_GRID: "Cover Grid"
++STR_THEME_READING_HOME: "Reading Stats Home"
++STR_HOME_THIS_WEEK: "This Week"
++STR_HOME_STREAK: "Streak"
++STR_HOME_PERCENT_READ: "%d%% read"
++STR_HOME_TIME_LEFT: "%s left"
++STR_HOME_CHAPTER_OF: "Ch. %d of %d"
+ STR_THEME_LYRA_EXTENDED: "Lyra Extended"
+ STR_THEME_LYRA_CAROUSEL: "Lyra Carousel"
+ STR_THEME_MINIMAL: "Minimal"
+diff --git a/lib/I18n/translations/german.yaml b/lib/I18n/translations/german.yaml
+index 472491249..3be4fd918 100644
+--- a/lib/I18n/translations/german.yaml
++++ b/lib/I18n/translations/german.yaml
+@@ -394,6 +394,12 @@ STR_THEME_CLASSIC: "Klassisch"
+ STR_THEME_LYRA: "Lyra"
+ STR_THEME_ROUNDEDRAFF: "RoundedRaff"
+ STR_THEME_COVER_GRID: "Cover-Raster"
++STR_THEME_READING_HOME: "Lesestatistik"
++STR_HOME_THIS_WEEK: "Diese Woche"
++STR_HOME_STREAK: "Serie"
++STR_HOME_PERCENT_READ: "%d %% gelesen"
++STR_HOME_TIME_LEFT: "noch %s"
++STR_HOME_CHAPTER_OF: "Kap. %d von %d"
+ STR_THEME_LYRA_EXTENDED: "Lyra Extended"
+ STR_THEME_LYRA_CAROUSEL: "Lyra Carousel"
+ STR_THEME_MINIMAL: "Minimal"
+diff --git a/platformio.ini b/platformio.ini
+index e3327e1b5..bcbf1cd9c 100644
+--- a/platformio.ini
++++ b/platformio.ini
+@@ -11,7 +11,7 @@ s3_debug_log_level = 1
+ ; UI languages compiled into the firmware, as comma-separated codes from lib/I18n/translations
+ ; (e.g. "en,de,fr", or "all"). English is always included. Other languages remain
+ ; available through SD YAML files and their installed internal-flash cache.
+-custom_i18n_builtin_langs = en
++custom_i18n_builtin_langs = en,de
+ 
+ [base]
+ platform = https://github.com/pioarduino/platform-espressif32/releases/download/55.03.311/platform-espressif32.zip
+diff --git a/src/CrossPointSettings.cpp b/src/CrossPointSettings.cpp
+index fcc84d5c5..50edf8c17 100644
+--- a/src/CrossPointSettings.cpp
++++ b/src/CrossPointSettings.cpp
+@@ -1252,7 +1252,7 @@ bool CrossPointSettings::loadFromBinaryFile() {
+       // readAndValidate's no-op-on-invalid behaviour.
+       uint8_t rawTheme = LYRA;
+       serialization::readPod(inputFile, rawTheme);
+-      uiTheme = (rawTheme < UI_THEME_COUNT) ? rawTheme : static_cast<uint8_t>(LYRA);
++      uiTheme = (rawTheme < UI_THEME_COUNT || rawTheme == READING_HOME) ? rawTheme : static_cast<uint8_t>(LYRA);
+     }
+     if (++settingsRead >= fileSettingsCount) break;
+     readAndValidate(inputFile, frontButtonBack, FRONT_BUTTON_HARDWARE_COUNT);
+diff --git a/src/CrossPointSettings.h b/src/CrossPointSettings.h
+index fb6a875b9..6bc729a22 100644
+--- a/src/CrossPointSettings.h
++++ b/src/CrossPointSettings.h
+@@ -378,7 +378,9 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
+     MINIMAL = 5,
+     DASHBOARD = 6,
+     COVER_GRID = 7,
+-    UI_THEME_COUNT = 8
++    UI_THEME_COUNT = 8,
++    // Downstream theme. The gap keeps later upstream themes from reusing its stored value.
++    READING_HOME = 64
+   };
+   enum RECENT_BOOKS_VIEW { RECENT_BOOKS_LIST = 0, RECENT_BOOKS_GRID = 1, RECENT_BOOKS_VIEW_COUNT };
+ 
+diff --git a/src/SettingsList.cpp b/src/SettingsList.cpp
+index aee16470b..119732357 100644
+--- a/src/SettingsList.cpp
++++ b/src/SettingsList.cpp
+@@ -45,12 +45,14 @@ void forEachBaseSetting(SettingVisitor visitor, void* context) {
+   add(SettingInfo::Enum(StrId::STR_UI_THEME, &CrossPointSettings::uiTheme,
+                         {StrId::STR_THEME_CLASSIC, StrId::STR_THEME_MINIMAL, StrId::STR_THEME_DASHBOARD,
+                          StrId::STR_THEME_LYRA, StrId::STR_THEME_LYRA_EXTENDED, StrId::STR_THEME_LYRA_CAROUSEL,
+-                         StrId::STR_THEME_ROUNDEDRAFF, StrId::STR_THEME_COVER_GRID},
++                         StrId::STR_THEME_ROUNDEDRAFF, StrId::STR_THEME_COVER_GRID,
++                         StrId::STR_THEME_READING_HOME},
+                         "uiTheme", StrId::STR_CAT_DISPLAY)
+           .withEnumRawValues({CrossPointSettings::UI_THEME::CLASSIC, CrossPointSettings::UI_THEME::MINIMAL,
+                               CrossPointSettings::UI_THEME::DASHBOARD, CrossPointSettings::UI_THEME::LYRA,
+                               CrossPointSettings::UI_THEME::LYRA_3_COVERS, CrossPointSettings::UI_THEME::LYRA_CAROUSEL,
+-                              CrossPointSettings::UI_THEME::ROUNDEDRAFF, CrossPointSettings::UI_THEME::COVER_GRID}));
++                              CrossPointSettings::UI_THEME::ROUNDEDRAFF, CrossPointSettings::UI_THEME::COVER_GRID,
++                              CrossPointSettings::UI_THEME::READING_HOME}));
+   add(SettingInfo::Toggle(StrId::STR_SWAP_LIBRARY_FILE_BROWSER, &CrossPointSettings::swapLibraryFileBrowser,
+                           "swapLibraryFileBrowser", StrId::STR_CAT_DISPLAY));
+   add(SettingInfo::Enum(StrId::STR_UI_SCALE, &CrossPointSettings::uiScale, {StrId::STR_SMALL, StrId::STR_LARGE},
+diff --git a/src/SettingsList.h b/src/SettingsList.h
+index 23385bce2..cb72b4556 100644
+--- a/src/SettingsList.h
++++ b/src/SettingsList.h
+@@ -738,6 +738,7 @@ inline std::vector<SettingInfo> getSettingsList(const SdCardFontRegistry* regist
+         std::find_if(v.begin(), v.end(), [](const SettingInfo& s) { return s.nameId == StrId::STR_UI_THEME; });
+     if (themeIt != v.end()) {
+       removeEnumRawValue(*themeIt, static_cast<uint8_t>(CrossPointSettings::UI_THEME::COVER_GRID));
++      removeEnumRawValue(*themeIt, static_cast<uint8_t>(CrossPointSettings::UI_THEME::READING_HOME));
+     }
+   }
+   if (hasTouch) {
+diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
+index 1a8cc2d4a..b3ecd0350 100644
+--- a/src/activities/home/HomeActivity.cpp
++++ b/src/activities/home/HomeActivity.cpp
+@@ -190,6 +190,20 @@ std::string loadEpubHighlightedChapterTitle(const RecentBook& book) {
+   return metadata->getTocEntry(tocIndex).title;
+ }
+ 
++// 1-based position in the table of contents; false when it is not known yet.
++bool loadEpubChapterPosition(const RecentBook& book, int& chapter, int& chapterCount) {
++  const std::string cachePath = getRecentBookCachePath(book);
++  EpubReaderUtils::Progress progress;
++  if (!EpubReaderUtils::loadProgressPath(cachePath + "/progress.bin", progress, "HOME")) return false;
++  auto metadata = makeUniqueNoThrow<BookMetadataCache>(cachePath);
++  if (!metadata || !metadata->load() || progress.spineIndex >= metadata->getSpineCount()) return false;
++  const int tocIndex = metadata->getSpineEntry(progress.spineIndex).tocIndex;
++  if (tocIndex < 0 || tocIndex >= metadata->getTocCount()) return false;
++  chapter = tocIndex + 1;
++  chapterCount = metadata->getTocCount();
++  return true;
++}
++
+ void updateRecentBookCover(const RecentBook& book) {
+   if (!RECENT_BOOKS.updateBook(book.path, book.title, book.author, book.coverBmpPath, book.coverState)) {
+     LOG_ERR("HOME", "failed to update recent book metadata: %s", book.path.c_str());
+@@ -294,6 +308,23 @@ HomeMenuEntries buildSelectableHomeMenuItems(bool hasPlugins, bool hasReadingSta
+   return items;
+ }
+ 
++HomeTab homeTabFor(const HomeMenuItem item) {
++  switch (item) {
++    case HomeMenuItem::LIBRARY:
++      return HomeTab::Library;
++    case HomeMenuItem::PLUGINS:
++      return HomeTab::Plugins;
++    case HomeMenuItem::FILE_TRANSFER:
++      return HomeTab::Transfer;
++    case HomeMenuItem::SETTINGS_MENU:
++      return HomeTab::Settings;
++    case HomeMenuItem::FILE_BROWSER:
++    case HomeMenuItem::NONE:
++    default:
++      return HomeTab::Files;
++  }
++}
++
+ HomeMenuAction homeActionForInitialMenuItem(HomeMenuItem item) {
+   switch (item) {
+     case HomeMenuItem::FILE_BROWSER:
+@@ -511,7 +542,7 @@ static_assert(HomeActivity::kMaxCachedBooks >= LyraCarouselMetrics::values.homeR
+               "kMaxCachedBooks must cover all carousel slots");
+ 
+ int HomeActivity::getMenuItemCount() const {
+-  if (coverGridUi) return static_cast<int>(recentBooks.size()) + (4 + hasPlugins);
++  if (coverGridUi) return static_cast<int>(recentBooks.size()) + coverGridUi->tabCount();
+   const auto& metrics = UITheme::getInstance().getMetrics();
+   int count = 4;  // File Browser, Library, File transfer, Settings
+   if (!metrics.homeContinueReadingInMenu && !recentBooks.empty()) {
+@@ -810,7 +841,13 @@ void HomeActivity::onEnter() {
+ 
+   hasPlugins = SETTINGS.pluginsEnabled != 0;
+   if (UITheme::hasCoverGridHome()) {
+-    coverGridUi = makeUniqueNoThrow<CoverGridHomeUi>(renderer);
++    if (UITheme::hasReadingHome()) {
++      auto statsHome = makeUniqueNoThrow<StatsHomeUi>(renderer);
++      statsHomeUi = statsHome.get();
++      coverGridUi = std::move(statsHome);
++    } else {
++      coverGridUi = makeUniqueNoThrow<CoverGridHomeUi>(renderer);
++    }
+     if (!coverGridUi) LOG_ERR("HOME", "Cannot allocate cover grid UI; using standard Home");
+   }
+   const bool isCarouselTheme =
+@@ -835,7 +872,7 @@ void HomeActivity::onEnter() {
+ 
+   const auto& metrics = UITheme::getInstance().getMetrics();
+   const int recentBooksToLoad =
+-      coverGridUi ? CoverGridHomeUi::MAX_BOOKS
++      coverGridUi ? coverGridUi->maxBooks()
+                   : std::min(kMaxCachedBooks, std::max(metrics.homeRecentBooksCount, HOME_BOOK_SWAP_RECENT_COUNT));
+   RECENT_BOOKS.ensureLoaded();
+   loadRecentBooks(recentBooksToLoad);
+@@ -872,28 +909,13 @@ void HomeActivity::onEnter() {
+   updateHighlightedBookContext(false);
+ 
+   if (coverGridUi) {
+-    const int base = static_cast<int>(recentBooks.size());
+-    switch (initialMenuItem) {
+-      case HomeMenuItem::FILE_BROWSER:
+-        selectorIndex = base;
+-        break;
+-      case HomeMenuItem::LIBRARY:
+-        selectorIndex = base + 1;
+-        break;
+-      case HomeMenuItem::PLUGINS:
+-        selectorIndex = base + 2;
+-        break;
+-      case HomeMenuItem::FILE_TRANSFER:
+-        selectorIndex = base + 2 + hasPlugins;
+-        break;
+-      case HomeMenuItem::SETTINGS_MENU:
+-        selectorIndex = base + 3 + hasPlugins;
+-        break;
+-      case HomeMenuItem::NONE:
+-        break;
+-    }
+     coverGridUi->begin(recentBooks, hasPlugins, gridHasContinueReading,
+                        gridHasContinueReading ? loadRecentBookProgress(recentBooks.front()) : -1.0f);
++    loadReadingHomeStats();
++    if (initialMenuItem != HomeMenuItem::NONE) {
++      const int tab = coverGridUi->tabIndexOf(homeTabFor(initialMenuItem));
++      if (tab >= 0) selectorIndex = static_cast<int>(recentBooks.size()) + tab;
++    }
+   } else if (initialMenuItem != HomeMenuItem::NONE) {
+     const bool includeContinueReading = metrics.homeContinueReadingInMenu && !recentBooks.empty();
+     const auto menuItems =
+@@ -917,6 +939,25 @@ void HomeActivity::onEnter() {
+   requestUpdate();
+ }
+ 
++void HomeActivity::loadReadingHomeStats() {
++  if (!statsHomeUi) return;
++  ReadingHomeData data;
++  for (size_t i = 0; i < recentBooks.size() && i < data.bookProgress.size(); ++i) {
++    data.bookProgress[i] = loadRecentBookProgress(recentBooks[i]);
++  }
++  if (!recentBooks.empty()) {
++    const RecentBook& book = recentBooks.front();
++    data.book = loadRecentBookStats(book);
++    if (FsHelpers::hasEpubExtension(book.path)) {
++      loadEpubChapterPosition(book, data.chapter, data.chapterCount);
++    }
++  }
++  data.showStats = SETTINGS.shouldTrackReadingStats();
++  data.hasStatsPage = hasReadingStats;
++  data.hasSavedItems = hasBookmarks || hasClippings;
++  statsHomeUi->setData(data, showAllDevicesStats ? allDevicesGlobalStats : globalStats);
++}
++
+ int HomeActivity::getHighlightedBookIndex() const {
+   if (recentBooks.empty()) {
+     return -1;
+@@ -1032,6 +1073,7 @@ void HomeActivity::onFrontlightPanelClosed() {
+   allDevicesGlobalStats = showAllDevicesStats ? GlobalReadingStats::loadAggregated(globalStats) : globalStats;
+   bookStatsCached = false;
+   updateHighlightedBookContext();
++  loadReadingHomeStats();
+   requestUpdate();
+ }
+ 
+@@ -1070,6 +1112,7 @@ void HomeActivity::onExit() {
+   Activity::onExit();
+ 
+   coverGridUi.reset();
++  statsHomeUi = nullptr;
+   carouselMenuTouchDownIndex = -1;
+   freeCoverBuffer();
+   gCarouselCache.invalidate();
+@@ -1545,10 +1588,10 @@ void HomeActivity::loop() {
+     buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Up}, [&] { cycleBand(0, bookCount, -1); });
+     buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Down}, [&] { cycleBand(0, bookCount, 1); });
+     buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Left}, [this, &cycleBand] {
+-      cycleBand(static_cast<int>(recentBooks.size()), 4 + hasPlugins, -1);
++      cycleBand(static_cast<int>(recentBooks.size()), coverGridUi->tabCount(), -1);
+     });
+     buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Right}, [this, &cycleBand] {
+-      cycleBand(static_cast<int>(recentBooks.size()), 4 + hasPlugins, 1);
++      cycleBand(static_cast<int>(recentBooks.size()), coverGridUi->tabCount(), 1);
+     });
+     return;
+   }
+@@ -2113,29 +2156,30 @@ void HomeActivity::activateCoverGridSelection() {
+     return;
+   }
+   const int tab = selectorIndex - static_cast<int>(recentBooks.size());
+-  switch (tab) {
+-    case 0:
++  if (tab >= coverGridUi->tabCount()) return;
++  switch (coverGridUi->tabAt(tab)) {
++    case HomeTab::Files:
+       onFileBrowserOpen();
+       break;
+-    case 1:
++    case HomeTab::Library:
+       onLibraryOpen();
+       break;
+-    case 2:
+-      if (hasPlugins) {
+-        onPluginsOpen();
+-      } else {
+-        onFileTransferOpen();
+-      }
++    case HomeTab::SavedItems:
++      onSavedItemsOpen();
+       break;
+-    case 3:
+-      if (hasPlugins) {
+-        onFileTransferOpen();
+-      } else {
+-        onSettingsOpen();
+-      }
++    case HomeTab::Plugins:
++      onPluginsOpen();
++      break;
++    case HomeTab::ReadingStats:
++      // The stats tab describes the featured book, whichever cover was highlighted before.
++      updateHighlightedBookContext();
++      onReadingStatsOpen();
++      break;
++    case HomeTab::Transfer:
++      onFileTransferOpen();
+       break;
+-    case 4:
+-      if (hasPlugins) onSettingsOpen();
++    case HomeTab::Settings:
++      onSettingsOpen();
+       break;
+   }
+ }
+@@ -2480,6 +2524,7 @@ void HomeActivity::onReadingStatsOpen() {
+         allDevicesGlobalStats = showAllDevicesStats ? GlobalReadingStats::loadAggregated(globalStats) : globalStats;
+         bookStatsCached = false;
+         updateHighlightedBookContext();
++        loadReadingHomeStats();
+       }
+       requestUpdate();
+     });
+@@ -2496,6 +2541,7 @@ void HomeActivity::onReadingStatsOpen() {
+         allDevicesGlobalStats = showAllDevicesStats ? GlobalReadingStats::loadAggregated(globalStats) : globalStats;
+         bookStatsCached = false;
+         updateHighlightedBookContext();
++        loadReadingHomeStats();
+       }
+       requestUpdate();
+     });
+diff --git a/src/activities/home/HomeActivity.h b/src/activities/home/HomeActivity.h
+index 890f0dd79..1ffcfcfe4 100644
+--- a/src/activities/home/HomeActivity.h
++++ b/src/activities/home/HomeActivity.h
+@@ -16,6 +16,7 @@
+ #include "activities/reader/GlobalReadingStats.h"
+ #include "components/CoverGridHomeUi.h"
+ #include "components/OptionPopup.h"
++#include "components/StatsHomeUi.h"
+ #include "util/ButtonNavigator.h"
+ 
+ struct RecentBook;
+@@ -38,6 +39,7 @@ class HomeActivity final : public Activity {
+ #endif
+   ButtonNavigator buttonNavigator;
+   std::unique_ptr<CoverGridHomeUi> coverGridUi;
++  StatsHomeUi* statsHomeUi = nullptr;  // Set when coverGridUi is the statistics Home; owned there
+   bool gridHasContinueReading = false;
+   int selectorIndex = 0;
+   int lastCarouselBookIndex = 0;  // remembered position when leaving carousel row
+@@ -141,6 +143,7 @@ class HomeActivity final : public Activity {
+   // Returns true when Home needs a repaint for new artwork or to clear progress.
+   bool loadCoverGridThumbnails();
+   void activateCoverGridSelection();
++  void loadReadingHomeStats();
+   bool handleCoverLongPress();
+   void showBookActionMenu(int index);
+   void reloadAfterBookAction(const std::string& bookPath);
+diff --git a/src/components/CoverGridHomeUi.cpp b/src/components/CoverGridHomeUi.cpp
+index eef09745d..542cee3c7 100644
+--- a/src/components/CoverGridHomeUi.cpp
++++ b/src/components/CoverGridHomeUi.cpp
+@@ -14,11 +14,31 @@
+ #include "TouchRegistry.h"
+ #include "UITheme.h"
+ #include "components/icons/listIcons.h"
++#include "components/icons/readingStatsIcons.h"
+ 
+ namespace fui = freeink::ui;
+ namespace {
+ constexpr fui::ActionId SELECT = 1;
+ constexpr int16_t COVER_CELL_INSET = 6;
++
++void drawTabIcon(const GfxRenderer& renderer, const HomeTab tab, const int x, const int y) {
++  switch (tab) {
++    case HomeTab::Files:
++      return drawLucideIcon(renderer, icon_folder_32, x, y);
++    case HomeTab::Library:
++      return drawLucideIcon(renderer, icon_landmark_32, x, y);
++    case HomeTab::SavedItems:
++      return drawLucideIcon(renderer, icon_bookmark_32, x, y);
++    case HomeTab::Plugins:
++      return drawLucideIcon(renderer, icon_puzzle_32, x, y);
++    case HomeTab::ReadingStats:
++      return drawLucideIcon(renderer, icon_reading_stats_32, x, y);
++    case HomeTab::Transfer:
++      return drawLucideIcon(renderer, icon_lyra_transfer_32, x, y);
++    case HomeTab::Settings:
++      return drawLucideIcon(renderer, icon_lyra_settings_32, x, y);
++  }
++}
+ }  // namespace
+ 
+ CoverGridHomeUi::CoverGridHomeUi(GfxRenderer& renderer)
+@@ -27,7 +47,12 @@ CoverGridHomeUi::CoverGridHomeUi(GfxRenderer& renderer)
+ void CoverGridHomeUi::begin(const std::vector<RecentBook>& recent, bool plugins, bool continuing,
+                             float featuredProgress) {
+   books = &recent;
+-  hasPlugins = plugins;
++  tabTotal = 0;
++  addTab(HomeTab::Files);
++  addTab(HomeTab::Library);
++  if (plugins) addTab(HomeTab::Plugins);
++  addTab(HomeTab::Transfer);
++  addTab(HomeTab::Settings);
+   if (!recent.empty()) coverCache.begin();
+   reset();
+   app.on(SELECT, &CoverGridHomeUi::onAction, this);
+@@ -37,6 +62,16 @@ void CoverGridHomeUi::begin(const std::vector<RecentBook>& recent, bool plugins,
+   if (progress >= 0) snprintf(progressText, sizeof(progressText), "%d%%", progress);
+ }
+ 
++void CoverGridHomeUi::addTab(const HomeTab tab) {
++  if (tabTotal < MAX_TABS) tabOrder[tabTotal++] = tab;
++}
++
++int CoverGridHomeUi::tabIndexOf(const HomeTab tab) const {
++  const auto end = tabOrder.begin() + tabTotal;
++  const auto it = std::find(tabOrder.begin(), end, tab);
++  return it == end ? -1 : static_cast<int>(it - tabOrder.begin());
++}
++
+ void CoverGridHomeUi::refreshCoverPaths() {
+   coverCache.invalidate();
+   for (size_t i = 0; i < books->size() && i < coverPaths.size(); ++i) refreshCoverPath(i);
+@@ -251,11 +286,8 @@ void CoverGridHomeUi::drawGrid(UiScreen& screen) {
+ }
+ 
+ void CoverGridHomeUi::drawTabs(UiScreen& screen, fui::Rect rect) {
+-  static constexpr const freeink::Icon* ICONS[] = {&icon_folder_32, &icon_landmark_32, &icon_puzzle_32,
+-                                                   &icon_lyra_transfer_32, &icon_lyra_settings_32};
+   int count = 0;
+-  for (int i = 0; i < 5; ++i) {
+-    if (i == 2 && !hasPlugins) continue;
++  for (int i = 0; i < tabTotal; ++i) {
+     auto& tab = tabItems[count];
+     tab.value = books->size() + count;
+     tab.selected = selected == tab.value;
+@@ -272,8 +304,7 @@ void CoverGridHomeUi::drawTabs(UiScreen& screen, fui::Rect rect) {
+   tabs.iconPainter = [](fui::DrawTarget&, fui::Rect iconRect, const fui::TabItem& tab, uint8_t, void* user) {
+     const auto& self = *static_cast<CoverGridHomeUi*>(user);
+     const int index = tab.value - static_cast<int>(self.books->size());
+-    const int icon = !self.hasPlugins && index >= 2 ? index + 1 : index;
+-    drawLucideIcon(self.renderer, *ICONS[icon], iconRect.x, iconRect.y);
++    drawTabIcon(self.renderer, self.tabOrder[index], iconRect.x, iconRect.y);
+     return true;
+   };
+   tabs.tabStyles.normal.background = fui::Paint::solid(fui::Color::White);
+diff --git a/src/components/CoverGridHomeUi.h b/src/components/CoverGridHomeUi.h
+index 3ebb2dc4b..b89e5c634 100644
+--- a/src/components/CoverGridHomeUi.h
++++ b/src/components/CoverGridHomeUi.h
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include <array>
++#include <cstdint>
+ #include <string>
+ #include <vector>
+ 
+@@ -11,7 +12,10 @@
+ #include "components/media/book-card.h"
+ #include "components/media/cover-grid.h"
+ 
+-class CoverGridHomeUi final : public UiAppHost<16, 1> {
++// Actions shown in the bottom icon row of a grid-style Home screen.
++enum class HomeTab : uint8_t { Files, Library, SavedItems, Plugins, ReadingStats, Transfer, Settings };
++
++class CoverGridHomeUi : public UiAppHost<16, 1> {
+  public:
+   using UiScreen = UiAppHost<16, 1>::Screen;
+   static constexpr int THUMB_HEIGHT = 400;
+@@ -20,6 +24,11 @@ class CoverGridHomeUi final : public UiAppHost<16, 1> {
+   static constexpr int MAX_BOOKS = 1 + GRID_COLUMNS * GRID_ROWS;
+   static_assert(MAX_BOOKS <= HomeCoverCache::MAX_COVERS);
+   explicit CoverGridHomeUi(GfxRenderer& renderer);
++  virtual ~CoverGridHomeUi() = default;
++  virtual int maxBooks() const { return MAX_BOOKS; }
++  int tabCount() const { return tabTotal; }
++  HomeTab tabAt(int index) const { return tabOrder[index]; }
++  int tabIndexOf(HomeTab tab) const;
+   void begin(const std::vector<RecentBook>& books, bool hasPlugins, bool hasContinueReading, float featuredProgress);
+   void refreshCoverPaths();
+   void setSelection(int selection) { selected = selection; }
+@@ -31,10 +40,12 @@ class CoverGridHomeUi final : public UiAppHost<16, 1> {
+   int thumbHeightFor(size_t index) const;
+   bool takeThumbHeightsChanged();
+ 
+- private:
++ protected:
++  static constexpr int MAX_TABS = 7;
++  void addTab(HomeTab tab);
+   static void screenFn(UiScreen& screen, void* user);
+   static void onAction(const freeink::ui::ActionEvent& event, void* user);
+-  void draw(UiScreen& screen);
++  virtual void draw(UiScreen& screen);
+   void drawHeaderBand();
+   void drawEmpty(UiScreen& screen);
+   void drawCurrent(UiScreen& screen, freeink::ui::Rect rect, int coverRowHeight);
+@@ -55,12 +66,13 @@ class CoverGridHomeUi final : public UiAppHost<16, 1> {
+   int selected = 0;
+   int pending = -1;
+   int progress = -1;
+-  bool hasPlugins = false;
++  std::array<HomeTab, MAX_TABS> tabOrder{};
++  int tabTotal = 0;
+   char progressText[12]{};
+   // Component styles and interaction tables stay off the render task's stack.
+   freeink::ui::BookCardProps card;
+   freeink::ui::CoverGridProps grid;
+   freeink::ui::Rect gridBounds{};
+   freeink::ui::TabBarProps tabs;
+-  std::array<freeink::ui::TabItem, 5> tabItems;
++  std::array<freeink::ui::TabItem, MAX_TABS> tabItems;
+ };
+diff --git a/src/components/StatsHomeUi.cpp b/src/components/StatsHomeUi.cpp
+new file mode 100644
+index 000000000..38bc7b07d
+--- /dev/null
++++ b/src/components/StatsHomeUi.cpp
+@@ -0,0 +1,334 @@
++#include "StatsHomeUi.h"
++
++#include <BoardConfig.h>
++#include <GfxRenderer.h>
++#include <HalScreenCalibration.h>
++#include <I18n.h>
++#include <Logging.h>
++
++#include <algorithm>
++#include <cstdio>
++
++#include "MappedInputManager.h"
++#include "UITheme.h"
++#include "activities/reader/DailyReadingStats.h"
++#include "activities/reader/ReadingStatsUtils.h"
++#include "fontIds.h"
++
++namespace fui = freeink::ui;
++
++namespace {
++constexpr fui::ActionId SELECT = 1;  // Same action as the cover grid: the value is the Home selection index
++constexpr int TAB_ROW_HEIGHT = 64;
++constexpr int FEATURED_COVER_HEIGHT = 180;
++constexpr int SECTION_GAP = 12;
++constexpr int COLUMN_GAP = 24;
++constexpr int PROGRESS_HEIGHT = 5;
++constexpr int CHART_MIN_HEIGHT = 84;
++constexpr int CHART_MAX_HEIGHT = 190;
++constexpr uint32_t CHART_MIN_SCALE_SECONDS = 30U * 60U;  // A short session must not fill the whole chart
++
++constexpr StrId WEEKDAYS[] = {StrId::STR_STATS_MON, StrId::STR_STATS_TUE, StrId::STR_STATS_WED, StrId::STR_STATS_THU,
++                              StrId::STR_STATS_FRI, StrId::STR_STATS_SAT, StrId::STR_STATS_SUN};
++
++void drawDottedRow(const GfxRenderer& renderer, const int x, const int y, const int width, const int step) {
++  for (int offset = 0; offset < width; offset += step) renderer.drawPixel(x + offset, y);
++}
++
++void drawCentered(const GfxRenderer& renderer, const int font, const int x, const int width, const int y,
++                  const char* text, const bool bold) {
++  const auto style = bold ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
++  const auto visible = renderer.truncatedText(font, text, width, style);
++  renderer.drawText(font, x + (width - renderer.getTextWidth(font, visible.c_str(), style)) / 2, y, visible.c_str(),
++                    true, style);
++}
++
++int percentOf(const float progress) { return std::clamp(static_cast<int>(progress + 0.5f), 0, 100); }
++}  // namespace
++
++void StatsHomeUi::setData(const ReadingHomeData& value, const GlobalReadingStats& globalStats) {
++  data = value;
++  tabTotal = std::min(tabTotal, MAX_TABS);
++  const bool plugins = tabIndexOf(HomeTab::Plugins) >= 0;
++  tabTotal = 0;
++  addTab(HomeTab::Files);
++  addTab(HomeTab::Library);
++  if (data.hasSavedItems) addTab(HomeTab::SavedItems);
++  if (plugins) addTab(HomeTab::Plugins);
++  if (data.hasStatsPage) addTab(HomeTab::ReadingStats);
++  addTab(HomeTab::Transfer);
++  addTab(HomeTab::Settings);
++  loadWeek(globalStats);
++}
++
++void StatsHomeUi::loadWeek(const GlobalReadingStats& globalStats) {
++  weekSeconds.fill(0);
++  weekTotal = 0;
++  sevenDayAverage = 0;
++  streak = 0;
++  todayIndex = -1;
++  ReadingStatsDateTime now;
++  if (!data.showStats || !getCurrentLocalDailyReadingDateTime(now)) return;
++
++  todayIndex = readingStatsDayOfWeekIndex(now.date);
++  const uint32_t today = readingStatsDayIndex(now.date);
++  for (int day = 0; day <= todayIndex; ++day) {
++    uint32_t seconds = 0;
++    if (!DailyReadingStats::secondsFor(today - static_cast<uint32_t>(todayIndex - day), seconds)) {
++      LOG_ERR("HOME", "Cannot read daily counter for weekday %d", day);
++      continue;
++    }
++    weekSeconds[day] = seconds;
++    weekTotal += seconds;
++  }
++  sevenDayAverage = DailyReadingStats::summarize(today).sevenDayAverageSeconds;
++  streak = globalStats.currentReadingStreak(&now.date);
++}
++
++bool StatsHomeUi::timeLeft(uint32_t& seconds) const {
++  seconds = data.book.estimatedTimeLeftSeconds;
++  const float progress = data.bookProgress[0];
++  if (data.book.isCompleted || progress >= 100.0f) return false;
++  if (seconds > 0) return true;
++  if (progress <= 0.0f || data.book.totalReadingSeconds < 120) return false;
++  seconds = static_cast<uint32_t>(static_cast<float>(data.book.totalReadingSeconds) * (100.0f - progress) / progress);
++  return seconds > 0;
++}
++
++void StatsHomeUi::draw(UiScreen& screen) {
++  coverCache.prepare();
++  const auto safe = UITheme::getInstance().getScreenSafeArea(renderer, !BoardConfig::hasTouch());
++  const auto corners = renderer.getViewableInsets().corners(static_cast<unsigned>(renderer.getOrientation()));
++  const auto& metrics = UITheme::getInstance().getMetrics();
++  const int screenW = renderer.getScreenWidth();
++  const int left = std::max(safe.x, metrics.headerSidePadding);
++  const int width = std::min(safe.x + safe.width, screenW - metrics.headerSidePadding) - left;
++  const auto header = UITheme::getHeaderRect(renderer, metrics.homeTopPadding);
++  const int bottom = safe.y + safe.height;
++
++  // The icon row keeps the panel's calibrated corners clear, as on the cover grid Home.
++  const auto fitted = HalScreenCalibration::panelLayout().tabs(left, bottom - TAB_ROW_HEIGHT, width, TAB_ROW_HEIGHT,
++                                                               bottom);
++  const int tabLeft = std::max(fitted[0], corners[3]);
++  const int tabRight = std::min(fitted[0] + fitted[2], screenW - corners[2]);
++  const fui::Rect tabRect{static_cast<int16_t>(tabLeft), static_cast<int16_t>(fitted[1]),
++                          static_cast<int16_t>(std::max(0, tabRight - tabLeft)), static_cast<int16_t>(fitted[3])};
++  drawTabs(screen, tabRect);
++  GUI.drawHeader(renderer, header, nullptr);
++
++  const auto rule = [&](const int y) { renderer.drawLine(left, y, left + width - 1, y); };
++  const auto section = [&](const int y, const int height) {
++    return fui::Rect{static_cast<int16_t>(left), static_cast<int16_t>(y), static_cast<int16_t>(width),
++                     static_cast<int16_t>(std::max(0, height))};
++  };
++
++  // The status text grows by 5 px per size step; the first rule follows its lower edge.
++  const int statusSize = SETTINGS.displayStatusBarTextSize < 3 ? SETTINGS.displayStatusBarTextSize : 0;
++  int y = UITheme::getTopStatusBarY(renderer) + renderer.getLineHeight(SMALL_FONT_ID) + 5 * statusSize + 8;
++  const int contentBottom = tabRect.y - 4;
++  rule(y);
++  y += SECTION_GAP;
++
++  if (books->empty()) {
++    screen.setContentMarginFromScreen(
++        fui::Insets{static_cast<int16_t>(y), static_cast<int16_t>(screenW - left - width),
++                    static_cast<int16_t>(renderer.getScreenHeight() - contentBottom), static_cast<int16_t>(left)});
++    drawEmpty(screen);
++    return;
++  }
++
++  const bool landscape = screenW > renderer.getScreenHeight();
++  const int smallH = renderer.getLineHeight(SMALL_FONT_ID);
++  const int valueH = renderer.getLineHeight(UI_12_FONT_ID);
++  const int figuresH = smallH + 2 + valueH;
++  const bool figures = data.showStats && todayIndex >= 0;
++  const bool covers = books->size() > 1;
++
++  // Covers take their share from the width; the chart absorbs what remains.
++  const int coverLabelH = 8 + PROGRESS_HEIGHT + 4 + smallH;
++  int coverW = (width - (COVER_COLUMNS - 1) * COLUMN_GAP) / COVER_COLUMNS;
++  int coverH = coverW * 3 / 2;
++  const int fixed = FEATURED_COVER_HEIGHT + SECTION_GAP + (figures ? figuresH + 2 * SECTION_GAP : 0);
++  const int chartReserve = figures && !landscape ? CHART_MIN_HEIGHT + 2 * SECTION_GAP : 0;
++  const int maxCoverH = contentBottom - y - fixed - chartReserve - SECTION_GAP - coverLabelH;
++  if (coverH > maxCoverH) {
++    coverH = std::max(0, maxCoverH);
++    coverW = coverH * 2 / 3;
++  }
++  const bool drawCoverRow = covers && coverH >= 60;
++  const int coverSection = drawCoverRow ? SECTION_GAP + coverH + coverLabelH : 0;
++
++  drawFeatured(screen, section(y, FEATURED_COVER_HEIGHT), FEATURED_COVER_HEIGHT);
++  y += FEATURED_COVER_HEIGHT + SECTION_GAP;
++  rule(y);
++  y += SECTION_GAP;
++
++  if (figures) {
++    const int statsTop = y;
++    drawFigures(section(y, figuresH));
++    y += figuresH + SECTION_GAP;
++    if (!landscape) {
++      rule(y);
++      y += SECTION_GAP;
++      const int chartH = std::min(CHART_MAX_HEIGHT, contentBottom - y - SECTION_GAP - coverSection);
++      drawWeekChart(section(y, chartH));
++      y += chartH + SECTION_GAP;
++    }
++    const int statsTab = tabIndexOf(HomeTab::ReadingStats);
++    if (statsTab >= 0) {
++      screen.frame().hit(section(statsTop, y - statsTop), SELECT, static_cast<int16_t>(books->size() + statsTab),
++                         fui::InputTouch);
++    }
++    if (drawCoverRow) {
++      rule(y);
++      y += SECTION_GAP;
++    }
++  }
++  if (drawCoverRow) drawCovers(screen, section(y, coverH + coverLabelH), coverW, coverH);
++}
++
++void StatsHomeUi::drawProgressBar(const int x, const int y, const int width, const int height, const float percent) {
++  renderer.fillRectDither(x, y, width, height, Color::LightGray);
++  const int filled = width * percentOf(percent) / 100;
++  if (filled > 0) renderer.fillRect(x, y, filled, height);
++}
++
++void StatsHomeUi::drawFeatured(UiScreen& screen, const fui::Rect rect, const int coverHeight) {
++  const auto& book = books->front();
++  const int coverWidth = coverHeight * 2 / 3;
++  const fui::Rect cover{rect.x, rect.y, static_cast<int16_t>(coverWidth), static_cast<int16_t>(coverHeight)};
++  paintFramedCover(screen.target(), cover, 0);
++  screen.frame().hit(rect, SELECT, 0, fui::InputTouch);
++
++  const int x = rect.x + coverWidth + 18;
++  const int width = rect.right() - x;
++  const int titleFont = renderer.filenameFontId(UI_12_FONT_ID);
++  const int authorFont = renderer.filenameFontId(UI_10_FONT_ID);
++  int y = rect.y;
++  const char* title = book.title.empty() ? book.path.c_str() + book.path.find_last_of('/') + 1 : book.title.c_str();
++  for (const auto& line : renderer.wrappedText(titleFont, title, width, 3, EpdFontFamily::BOLD)) {
++    renderer.drawText(titleFont, x, y, line.c_str(), true, EpdFontFamily::BOLD);
++    y += renderer.getLineHeight(titleFont);
++  }
++  if (!book.author.empty()) {
++    renderer.drawText(authorFont, x, y + 2, renderer.truncatedText(authorFont, book.author.c_str(), width).c_str());
++  }
++
++  const float progress = data.bookProgress[0];
++  if (progress < 0.0f) return;
++
++  // Progress, bar and chapter sit on the lower edge of the cover.
++  const int smallH = renderer.getLineHeight(SMALL_FONT_ID);
++  const int valueH = renderer.getLineHeight(UI_12_FONT_ID);
++  const int barY = rect.bottom() - smallH - 8 - PROGRESS_HEIGHT;
++  const int valueY = barY - 6 - valueH;
++  char text[48];
++  snprintf(text, sizeof(text), tr(STR_HOME_PERCENT_READ), percentOf(progress));
++  renderer.drawText(UI_12_FONT_ID, x, valueY, text, true, EpdFontFamily::BOLD);
++  const int percentWidth = renderer.getTextWidth(UI_12_FONT_ID, text, EpdFontFamily::BOLD);
++
++  uint32_t seconds = 0;
++  if (timeLeft(seconds)) {
++    char duration[24];
++    formatCompactReadingDuration(seconds, duration, sizeof(duration));
++    snprintf(text, sizeof(text), tr(STR_HOME_TIME_LEFT), duration);
++    const int textWidth = renderer.getTextWidth(SMALL_FONT_ID, text);
++    if (percentWidth + 10 + textWidth <= width) {
++      renderer.drawText(SMALL_FONT_ID, rect.right() - textWidth,
++                        valueY + renderer.getFontAscenderSize(UI_12_FONT_ID) -
++                            renderer.getFontAscenderSize(SMALL_FONT_ID),
++                        text);
++    }
++  }
++  drawProgressBar(x, barY, width, PROGRESS_HEIGHT, progress);
++  if (data.chapterCount > 0) {
++    snprintf(text, sizeof(text), tr(STR_HOME_CHAPTER_OF), data.chapter, data.chapterCount);
++    renderer.drawText(SMALL_FONT_ID, x, barY + PROGRESS_HEIGHT + 8, text);
++  }
++}
++
++void StatsHomeUi::drawFigures(const fui::Rect rect) {
++  constexpr int COLUMNS = 4;
++  char values[COLUMNS][24];
++  formatCompactReadingDuration(weekSeconds[todayIndex], values[0], sizeof(values[0]));
++  formatCompactReadingDuration(weekTotal, values[1], sizeof(values[1]));
++  formatCompactReadingDuration(sevenDayAverage, values[2], sizeof(values[2]));
++  snprintf(values[3], sizeof(values[3]), "%u %s", static_cast<unsigned>(streak),
++           streak == 1 ? tr(STR_STATS_DAY) : tr(STR_STATS_DAYS));
++  const char* labels[COLUMNS] = {tr(STR_STATS_TODAY_LBL), tr(STR_HOME_THIS_WEEK), tr(STR_STATS_SEVEN_DAY_AVG_LBL),
++                                 tr(STR_HOME_STREAK)};
++  const int smallH = renderer.getLineHeight(SMALL_FONT_ID);
++  for (int i = 0; i < COLUMNS; ++i) {
++    const int x = rect.x + rect.width * i / COLUMNS;
++    const int width = rect.x + rect.width * (i + 1) / COLUMNS - x;
++    drawCentered(renderer, SMALL_FONT_ID, x + 3, width - 6, rect.y, labels[i], false);
++    const int font = renderer.getTextWidth(UI_12_FONT_ID, values[i], EpdFontFamily::BOLD) <= width - 6 ? UI_12_FONT_ID
++                                                                                                         : UI_10_FONT_ID;
++    drawCentered(renderer, font, x + 3, width - 6, rect.y + smallH + 2, values[i], true);
++    if (i > 0) {
++      for (int y = rect.y; y < rect.bottom(); y += 4) renderer.drawPixel(x, y);
++    }
++  }
++}
++
++void StatsHomeUi::drawWeekChart(const fui::Rect rect) {
++  const int labelH = renderer.getLineHeight(SMALL_FONT_ID);
++  const int baseY = rect.bottom() - labelH - 5;
++  const int plotH = baseY - rect.y;
++  if (plotH < 20) return;
++  const uint32_t scale = std::max(CHART_MIN_SCALE_SECONDS, *std::max_element(weekSeconds.begin(), weekSeconds.end()));
++  drawDottedRow(renderer, rect.x, rect.y, rect.width, 4);
++  drawDottedRow(renderer, rect.x, rect.y + plotH / 2, rect.width, 4);
++  for (int day = 0; day < WEEK_DAYS; ++day) {
++    const int x = rect.x + rect.width * day / WEEK_DAYS;
++    const int slot = rect.x + rect.width * (day + 1) / WEEK_DAYS - x;
++    const int barW = slot * 3 / 5;
++    const int barX = x + (slot - barW) / 2;
++    if (day > todayIndex) {
++      // Days still to come: a dashed placeholder instead of an empty result.
++      for (int offset = 0; offset < barW; offset += 8) {
++        renderer.drawLine(barX + offset, baseY - 4, std::min(barX + offset + 4, barX + barW), baseY - 4);
++      }
++    } else if (weekSeconds[day] > 0) {
++      const int height = std::max(3, static_cast<int>(static_cast<uint64_t>(plotH) * weekSeconds[day] / scale));
++      renderer.fillRect(barX, baseY - height, barW, height);
++    }
++    drawCentered(renderer, SMALL_FONT_ID, x, slot, baseY + 5, I18N.get(WEEKDAYS[day]), day == todayIndex);
++  }
++  renderer.drawLine(rect.x, baseY, rect.right() - 1, baseY);
++}
++
++void StatsHomeUi::drawCovers(UiScreen& screen, const fui::Rect rect, const int coverWidth, const int coverHeight) {
++  const int gap = (rect.width - COVER_COLUMNS * coverWidth) / (COVER_COLUMNS - 1);
++  for (int column = 0; column < COVER_COLUMNS; ++column) {
++    const size_t index = static_cast<size_t>(column) + 1;
++    if (index >= books->size()) return;
++    const fui::Rect cover{static_cast<int16_t>(rect.x + column * (coverWidth + gap)), rect.y,
++                          static_cast<int16_t>(coverWidth), static_cast<int16_t>(coverHeight)};
++    if (!paintFramedCover(screen.target(), cover, index)) {
++      // No artwork: show the title so the slot stays recognisable.
++      const auto& book = (*books)[index];
++      const int font = renderer.filenameFontId(SMALL_FONT_ID);
++      const char* title = book.title.empty() ? book.path.c_str() + book.path.find_last_of('/') + 1 : book.title.c_str();
++      int y = cover.y + 12;
++      for (const auto& line : renderer.wrappedText(font, title, coverWidth - 12, 5)) {
++        drawCentered(renderer, font, cover.x + 6, coverWidth - 12, y, line.c_str(), false);
++        y += renderer.getLineHeight(font);
++      }
++    }
++    screen.frame().hit(fui::Rect{cover.x, cover.y, cover.width, rect.height}, SELECT, static_cast<int16_t>(index),
++                       fui::InputTouch);
++    if (selected == static_cast<int>(index)) {
++      screen.target().stroke(fui::Rect{static_cast<int16_t>(cover.x - 5), static_cast<int16_t>(cover.y - 5),
++                                       static_cast<int16_t>(cover.width + 12), static_cast<int16_t>(cover.height + 12)},
++                             fui::Paint::solid(fui::Color::Black), 2, 0);
++    }
++    const float progress = data.bookProgress[index];
++    if (progress < 0.0f) continue;
++    const int barY = cover.bottom() + 8;
++    drawProgressBar(cover.x, barY, coverWidth, PROGRESS_HEIGHT, progress);
++    char text[12];
++    snprintf(text, sizeof(text), "%d%%", percentOf(progress));
++    drawCentered(renderer, SMALL_FONT_ID, cover.x, coverWidth, barY + PROGRESS_HEIGHT + 4, text, false);
++  }
++}
+diff --git a/src/components/StatsHomeUi.h b/src/components/StatsHomeUi.h
+new file mode 100644
+index 000000000..5544c38a0
+--- /dev/null
++++ b/src/components/StatsHomeUi.h
+@@ -0,0 +1,51 @@
++#pragma once
++
++#include <array>
++#include <cstdint>
++
++#include "CoverGridHomeUi.h"
++#include "activities/reader/BookReadingStats.h"
++#include "activities/reader/GlobalReadingStats.h"
++
++// Book details gathered by HomeActivity before the first paint.
++struct ReadingHomeData {
++  static constexpr int BOOKS = 4;  // Featured book plus three recent covers
++  BookReadingStats book;           // Featured book
++  std::array<float, BOOKS> bookProgress{-1.0f, -1.0f, -1.0f, -1.0f};
++  int chapter = 0;       // 1-based; 0 when unknown
++  int chapterCount = 0;  // Table of contents entries
++  bool showStats = false;
++  bool hasStatsPage = false;
++  bool hasSavedItems = false;
++};
++
++// Home screen with the current book, the reading statistics of the running
++// week and the recent covers. Input, cover cache and icon row come from the
++// cover grid Home.
++class StatsHomeUi final : public CoverGridHomeUi {
++ public:
++  explicit StatsHomeUi(GfxRenderer& renderer) : CoverGridHomeUi(renderer) {}
++  int maxBooks() const override { return ReadingHomeData::BOOKS; }
++  // Call after begin(): replaces the icon row and reads the daily counters.
++  void setData(const ReadingHomeData& value, const GlobalReadingStats& globalStats);
++
++ private:
++  static constexpr int WEEK_DAYS = 7;
++  static constexpr int COVER_COLUMNS = 3;
++
++  void draw(UiScreen& screen) override;
++  void loadWeek(const GlobalReadingStats& globalStats);
++  void drawFeatured(UiScreen& screen, freeink::ui::Rect rect, int coverHeight);
++  void drawFigures(freeink::ui::Rect rect);
++  void drawWeekChart(freeink::ui::Rect rect);
++  void drawCovers(UiScreen& screen, freeink::ui::Rect rect, int coverWidth, int coverHeight);
++  void drawProgressBar(int x, int y, int width, int height, float percent);
++  bool timeLeft(uint32_t& seconds) const;
++
++  ReadingHomeData data;
++  std::array<uint32_t, WEEK_DAYS> weekSeconds{};  // Monday first
++  int todayIndex = -1;                            // Weekday, or -1 without a valid clock
++  uint32_t weekTotal = 0;
++  uint32_t sevenDayAverage = 0;
++  uint16_t streak = 0;
++};
+diff --git a/src/components/UITheme.cpp b/src/components/UITheme.cpp
+index 5b66da2ca..71cd38695 100644
+--- a/src/components/UITheme.cpp
++++ b/src/components/UITheme.cpp
+@@ -99,11 +99,16 @@ bool UITheme::supportsCoverGrid() {
+ }
+ 
+ bool UITheme::hasCoverGridHome() {
+-  return SETTINGS.uiTheme == CrossPointSettings::UI_THEME::COVER_GRID && supportsCoverGrid();
++  return (SETTINGS.uiTheme == CrossPointSettings::UI_THEME::COVER_GRID || hasReadingHome()) && supportsCoverGrid();
++}
++
++bool UITheme::hasReadingHome() {
++  return SETTINGS.uiTheme == CrossPointSettings::UI_THEME::READING_HOME && supportsCoverGrid();
+ }
+ 
+ void UITheme::setTheme(CrossPointSettings::UI_THEME type) {
+-  if (type == CrossPointSettings::UI_THEME::COVER_GRID && !supportsCoverGrid()) {
++  if ((type == CrossPointSettings::UI_THEME::COVER_GRID || type == CrossPointSettings::UI_THEME::READING_HOME) &&
++      !supportsCoverGrid()) {
+     type = CrossPointSettings::UI_THEME::LYRA;
+   }
+   switch (type) {
+@@ -113,6 +118,7 @@ void UITheme::setTheme(CrossPointSettings::UI_THEME type) {
+       currentMetrics = &BaseMetrics::values;
+       break;
+     case CrossPointSettings::UI_THEME::COVER_GRID:
++    case CrossPointSettings::UI_THEME::READING_HOME:
+     case CrossPointSettings::UI_THEME::LYRA:
+       LOG_DBG("UI", "Using Lyra theme");
+       currentTheme = std::make_unique<LyraTheme>();
+diff --git a/src/components/UITheme.h b/src/components/UITheme.h
+index af67db487..030ac849a 100644
+--- a/src/components/UITheme.h
++++ b/src/components/UITheme.h
+@@ -39,6 +39,8 @@ class UITheme {
+   void setTheme(CrossPointSettings::UI_THEME type);
+   static bool supportsCoverGrid();
+   static bool hasCoverGridHome();
++  // Grid-style Home that also shows the reading statistics.
++  static bool hasReadingHome();
+   static int getNumberOfItemsPerPage(const GfxRenderer& renderer, bool hasHeader, bool hasTabBar, bool hasButtonHints,
+                                      bool hasSubtitle, int extraReservedHeight = 0);
+   // Returns the cache path for a generated thumbnail using the default 3:5
+diff --git a/src/network/CrossPointWebServer.cpp b/src/network/CrossPointWebServer.cpp
+index fc7afb6ce..2a4598614 100644
+--- a/src/network/CrossPointWebServer.cpp
++++ b/src/network/CrossPointWebServer.cpp
+@@ -107,7 +107,10 @@ bool isWebEnumOptionAvailable(const SettingInfo& setting, size_t optionIndex) {
+   if (optionIndex >= setting.enumValues.size()) return true;
+ 
+   const StrId option = setting.enumValues[optionIndex];
+-  if (option == StrId::STR_THEME_COVER_GRID && !UITheme::supportsCoverGrid()) return false;
++  if ((option == StrId::STR_THEME_COVER_GRID || option == StrId::STR_THEME_READING_HOME) &&
++      !UITheme::supportsCoverGrid()) {
++    return false;
++  }
+   if (!SETTINGS.shouldTrackReadingStats()) {
+     if (option == StrId::STR_READING_STATS) return false;
+     if (setting.valuePtr == &CrossPointSettings::sleepScreen && optionIndex < setting.enumRawValues.size()) {
+-- 
+2.43.0
+

@@ -1,0 +1,413 @@
+From 43aa0a9f017468ead9f53ecad9d4f6bd64a3e392 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 2 Jan 2027 13:39:07 +0100
+Subject: [PATCH] InkQuest-Log auf dem Reader
+
+---
+ lib/I18n/translations/english.yaml            |  1 +
+ lib/I18n/translations/german.yaml             |  3 +-
+ src/InkQuestLog.h                             | 76 +++++++++++++++
+ src/SettingsList.h                            |  1 +
+ src/activities/ActivityManager.cpp            |  8 ++
+ src/activities/ActivityManager.h              |  1 +
+ .../settings/InkQuestLogActivity.cpp          | 94 +++++++++++++++++++
+ src/activities/settings/InkQuestLogActivity.h | 27 ++++++
+ src/activities/settings/SettingsActivity.cpp  |  5 +
+ src/activities/settings/SettingsActivity.h    |  1 +
+ src/components/TextPager.cpp                  |  6 +-
+ src/components/TextPager.h                    |  5 +-
+ 12 files changed, 223 insertions(+), 5 deletions(-)
+ create mode 100644 src/InkQuestLog.h
+ create mode 100644 src/activities/settings/InkQuestLogActivity.cpp
+ create mode 100644 src/activities/settings/InkQuestLogActivity.h
+
+diff --git a/lib/I18n/translations/english.yaml b/lib/I18n/translations/english.yaml
+index 054569a19..401ea95d9 100644
+--- a/lib/I18n/translations/english.yaml
++++ b/lib/I18n/translations/english.yaml
+@@ -543,6 +543,7 @@ STR_NETWORKS_HINT: "Only the active network is used."
+ STR_NETWORKS_NEARBY: "Search nearby"
+ STR_NETWORKS_BY_HAND: "Enter by hand"
+ STR_QUICK_PANEL: "Quick access"
++STR_INKQUEST_LOG: "InkQuest log"
+ STR_WIKI_CLEAR: "Clear history"
+ STR_WIKI_RECENT: "Recent searches"
+ STR_WIKI_SEARCHING: "Searching …"
+diff --git a/lib/I18n/translations/german.yaml b/lib/I18n/translations/german.yaml
+index 8fd7a605e..8415f854c 100644
+--- a/lib/I18n/translations/german.yaml
++++ b/lib/I18n/translations/german.yaml
+@@ -441,6 +441,7 @@ STR_NETWORKS_HINT: "Nur das aktive Netz wird benutzt."
+ STR_NETWORKS_NEARBY: "Netz in der Nähe suchen"
+ STR_NETWORKS_BY_HAND: "Von Hand eintragen"
+ STR_QUICK_PANEL: "Schnellzugriff"
++STR_INKQUEST_LOG: "InkQuest-Log"
+ STR_WIKI_CLEAR: "Verlauf löschen"
+ STR_WIKI_RECENT: "Letzte Suchen"
+ STR_WIKI_SEARCHING: "Suche …"
+@@ -1153,7 +1154,7 @@ STR_ASSET_STEP_LICENSES: "Lizenzen"
+ STR_ASSET_STEP_PACK: "Paket"
+ STR_HYPHENATION_INSTALL_ACTION: "Installieren"
+ STR_WHATS_NEW: "Neuigkeiten"
+-STR_RELEASE_NOTES: "Versionshinweise"
++STR_RELEASE_NOTES: "CrossInk-Versionshinweise"
+ STR_LATER: "Später"
+ STR_INSTALL_LANGUAGES: "Sprachen installieren"
+ STR_UPDATE_LANGUAGE_FORMAT: "%s aktualisieren"
+diff --git a/src/InkQuestLog.h b/src/InkQuestLog.h
+new file mode 100644
+index 000000000..e9cca6417
+--- /dev/null
++++ b/src/InkQuestLog.h
+@@ -0,0 +1,76 @@
++#pragma once
++
++// Created from CHANGELOG.md of the InkQuest repository.
++inline constexpr char INKQUEST_LOG[] = R"LOG(== 2.1.0.26 (02.01.2027) ==
++• Neu: dieses Log, auf dem Reader und im Projekt auf GitHub
++• Nach einem Update erscheint es einmal von selbst
++• GitHub meldet sich, wenn eine neue CrossInk-Version eingebaut wurde oder nicht mehr passt
++== 2.1.0.25 (02.01.2027) ==
++• WLAN: benutzt wird nur das aktive Netz
++• Umschalten auf den Handy-Hotspot nur auf Wunsch, mit einem Tipp
++== 2.1.0.24 (02.01.2027) ==
++• WLAN und Hotspots: eigene Seite im Schnellzugriff (Wisch von oben, WLAN-Symbol)
++• Netze lassen sich am Rechner in InkQuest/wlan.txt eintragen
++== 2.1.0.23 (02.01.2027) ==
++• Bücher: Schrift, Größe, Zeilenabstand und Licht auf einen Blick unter Aa
++• Bibliothek mit Cover, Titel, Autor, Dateityp, Größe und Lesefortschritt
++• Kompakter Suchverlauf in Wikipedia, Größe über Aa
++• Neues Startlogo
++• Lesestatistik mit deutschen Datumsangaben
++== 2.1.0.22 (02.01.2027) ==
++• Artikel: Aa für Schrift, Größe, Zeilenabstand und Licht, unabhängig von den Büchern
++• Weitere Schriften direkt von dort laden
++• Wikipedia merkt sich die letzten Suchen
++== 2.1.0.21 (02.01.2027) ==
++• Gleiche Kopfleiste auf allen Seiten außer in Büchern: Akku, Datum und Uhrzeit, Wetter
++• Home-Taste führt überall direkt zum Startbildschirm, der Pfeil einen Schritt zurück
++• Aktualisieren per Tipp auf Wetter, Zeitung, Eintracht und Wikipedia
++• Überschriften in der Mitte
++== 2.1.0.20 (02.01.2027) ==
++• Spielplan: nächstes Spiel unten, die letzten Ergebnisse darüber
++== 2.1.0.19 (02.01.2027) ==
++• Eintracht: eigenes Bild je Gegner von der SD-Karte
++== 2.1.0.18 (01.01.2027) ==
++• Zeitung: Artikel großer Nachrichtenseiten laden zuverlässiger, mit Grund bei Ablehnung
++== 2.1.0.17 (01.01.2027) ==
++• Gelesene Artikel erscheinen grau
++== 2.1.0.16 (01.01.2027) ==
++• Artikel mit Silbentrennung und schönerem Satz
++• Die Zeit in Artikeln zählt zur Lesezeit
++• Globus als Symbol für Wikipedia
++== 2.1.0.15 (01.01.2027) ==
++• Zeitung mit Welt, Sport und Finanzen
++== 2.1.0.14 (01.01.2027) ==
++• Eintracht: Statistik und Direktvergleich für alle Partien, Torjäger der Liga, eigenes Bild
++== 2.1.0.13 (01.01.2027) ==
++• Eintracht: Tordifferenz in der Tabelle, Form im Gegnervergleich
++== 2.1.0.12 (01.01.2027) ==
++• Eintracht: ganzer Spieltag, Torjäger, Form und nächstes Spiel auf dem Startbildschirm
++== 2.1.0.11 (01.01.2027) ==
++• Eintracht: Schiedsrichter, Zuschauer, erwartete Tore und Vereinskürzel
++== 2.1.0.10 (01.01.2027) ==
++• Eintracht: News, volle Vereinsnamen, Stadien und Torverhältnis
++== 2.1.0.9 (01.01.2027) ==
++• Spielplan mit Pokal und Europapokal, Tabelle, Torschützen und Spielstatistik
++== 2.1.0.8 (01.01.2027) ==
++• Wettervorhersage für 24 Stunden und sieben Tage
++• Spielplan von Eintracht Frankfurt
++== 2.1.0.7 (01.01.2027) ==
++• Alle Texte auf Deutsch
++== 2.1.0.6 (01.01.2027) ==
++• Wikipedia-Suche
++• Eigenes Startlogo
++== 2.1.0.5 (01.01.2027) ==
++• Statuszeile: Akku, Datum, Uhrzeit, Wetter
++== 2.1.0.4 (01.01.2027) ==
++• Gleichmäßige Statuszeile, Statistik immer sichtbar
++• Die Uhr stellt sich selbst
++== 2.1.0.3 (01.01.2027) ==
++• Cover des aktuellen Buchs im Standby
++• Schlanke Symbolleiste
++== 2.1.0.2 (01.01.2027) ==
++• Wetter auf dem Startbildschirm
++== 2.1.0.1 (01.01.2027) ==
++• InkQuest entsteht aus CrossInk 2.1.0
++• Startbildschirm mit aktuellem Buch, Lesezeit, Serie und letzten Covern
++)LOG";
+diff --git a/src/SettingsList.h b/src/SettingsList.h
+index 9d2f0ee8c..53dbeeed1 100644
+--- a/src/SettingsList.h
++++ b/src/SettingsList.h
+@@ -1157,6 +1157,7 @@ inline std::vector<SettingInfo> buildSystemSettingsParentList(const std::vector<
+   systemSettings.push_back(SettingInfo::Action(StrId::STR_CHECK_UPDATES, SettingAction::CheckForUpdates));
+   systemSettings.push_back(SettingInfo::Action(StrId::STR_SD_FIRMWARE_UPDATE, SettingAction::SdFirmwareUpdate));
+ #endif
++  systemSettings.push_back(SettingInfo::Action(StrId::STR_INKQUEST_LOG, SettingAction::InkQuestLog));
+   systemSettings.push_back(SettingInfo::Action(StrId::STR_RELEASE_NOTES, SettingAction::ReleaseNotes));
+   systemSettings.push_back(SettingInfo::Action(StrId::STR_ABOUT, SettingAction::About));
+   return systemSettings;
+diff --git a/src/activities/ActivityManager.cpp b/src/activities/ActivityManager.cpp
+index 2f4a801f8..61d4f4faf 100644
+--- a/src/activities/ActivityManager.cpp
++++ b/src/activities/ActivityManager.cpp
+@@ -53,6 +53,7 @@
+ #include "reader/GlobalReadingStats.h"
+ #include "reader/ReaderActivity.h"
+ #include "settings/OpdsServerListActivity.h"
++#include "settings/InkQuestLogActivity.h"
+ #include "settings/ReleaseNotesActivity.h"
+ #include "settings/SettingsActivity.h"
+ #include "util/BatteryDiagnosticLog.h"
+@@ -845,6 +846,13 @@ void ActivityManager::processPendingActivities() {
+     }
+   }
+ 
++  // The same for InkQuest, after every update.
++  if (!inkQuestLogChecked && pendingAction == PendingAction::None && currentActivity &&
++      currentActivity->isHomeActivity()) {
++    inkQuestLogChecked = true;
++    if (InkQuestLogActivity::isNew()) pushActivity(std::make_unique<InkQuestLogActivity>(renderer, mappedInput));
++  }
++
+   if (currentActivity && mappedInput.isMenuMode() != currentActivity->usesMenuButtonOrientation()) {
+     RenderLock lock;
+     mappedInput.setMenuMode(currentActivity->usesMenuButtonOrientation());
+diff --git a/src/activities/ActivityManager.h b/src/activities/ActivityManager.h
+index 57db55e1e..e8ec46da5 100644
+--- a/src/activities/ActivityManager.h
++++ b/src/activities/ActivityManager.h
+@@ -109,6 +109,7 @@ class ActivityManager {
+   enum class PendingAction { None, Push, Pop, Replace };
+   PendingAction pendingAction = PendingAction::None;
+   // Set once What's New has entered this boot, so a dismissal whose save failed doesn't re-show it.
++  bool inkQuestLogChecked = false;
+   bool releaseNotesShown = false;
+   // Set when an overlay is closed specifically to hand control back to the
+   // reader's menu. It must wait until the reader is current again.
+diff --git a/src/activities/settings/InkQuestLogActivity.cpp b/src/activities/settings/InkQuestLogActivity.cpp
+new file mode 100644
+index 000000000..c1d2d6a73
+--- /dev/null
++++ b/src/activities/settings/InkQuestLogActivity.cpp
+@@ -0,0 +1,94 @@
++#include "InkQuestLogActivity.h"
++
++#include <AppVersion.h>
++#include <GfxRenderer.h>
++#include <HalStorage.h>
++#include <I18n.h>
++#include <Logging.h>
++
++#include "InkQuestLog.h"
++#include "MappedInputManager.h"
++#include "activities/settings/FontDownloadActivity.h"
++#include "components/InfoPage.h"
++#include "components/TouchHeaderBackButton.h"
++
++namespace {
++constexpr char SEEN_PATH[] = "/.crosspoint/inkquest_log";
++}
++
++bool InkQuestLogActivity::isNew() {
++  std::string seen;
++  if (Storage.exists(SEEN_PATH)) Storage.readFileToString("LOG", SEEN_PATH, 32, seen);
++  return seen != AppVersion::version();
++}
++
++void InkQuestLogActivity::onEnter() {
++  Activity::onEnter();
++  Storage.mkdir("/.crosspoint");
++  if (!Storage.writeFile(SEEN_PATH, AppVersion::version())) LOG_ERR("LOG", "Cannot save %s", SEEN_PATH);
++  {
++    RenderLock lock(*this);
++    pager.open(INKQUEST_LOG, InfoPage::contentRect(renderer).y);
++  }
++  requestUpdate();
++}
++
++void InkQuestLogActivity::onExit() {
++  panel.close();
++  pager.close();
++  Activity::onExit();
++}
++
++void InkQuestLogActivity::turnPage(const bool forward) {
++  RenderLock lock(*this);
++  if (forward ? pager.next() : pager.previous()) requestUpdate();
++}
++
++void InkQuestLogActivity::loop() {
++  const Rect header = TouchHeaderBackButton::standardHeaderRect(renderer);
++  switch (panel.handleInput(mappedInput, header)) {
++    case ArticlePanel::Event::Handled:
++      requestUpdate();
++      return;
++    case ArticlePanel::Event::MoreFonts:
++      startActivityForResult(std::make_unique<FontDownloadActivity>(renderer, mappedInput),
++                             [this](const ActivityResult&) {
++                               panel.fontsChanged();
++                               requestUpdate();
++                             });
++      return;
++    case ArticlePanel::Event::None:
++      break;
++  }
++  if (TouchHeaderBackButton::wasTapped(mappedInput, header) ||
++      mappedInput.wasReleased(MappedInputManager::Button::Back)) {
++    finish();
++    return;
++  }
++  int x = 0;
++  int y = 0;
++  const auto swipe = mappedInput.wasSwipe();
++  if (swipe == MappedInputManager::SwipeDir::Up || swipe == MappedInputManager::SwipeDir::Left) {
++    turnPage(true);
++  } else if (swipe == MappedInputManager::SwipeDir::Down || swipe == MappedInputManager::SwipeDir::Right) {
++    turnPage(false);
++  } else if (mappedInput.wasScreenTapped(x, y)) {
++    if (y >= InfoPage::contentRect(renderer).y) turnPage(x >= renderer.getScreenWidth() / 3);
++  } else if (mappedInput.wasReleased(MappedInputManager::Button::Down) ||
++             mappedInput.wasReleased(MappedInputManager::Button::Right)) {
++    turnPage(true);
++  } else if (mappedInput.wasReleased(MappedInputManager::Button::Up) ||
++             mappedInput.wasReleased(MappedInputManager::Button::Left)) {
++    turnPage(false);
++  }
++}
++
++void InkQuestLogActivity::render(RenderLock&&) {
++  renderer.clearScreen();
++  const Rect header = TouchHeaderBackButton::standardHeaderRect(renderer);
++  TouchHeaderBackButton::drawCentered(renderer, header, tr(STR_INKQUEST_LOG));
++  panel.drawButton(header);
++  pager.draw();
++  panel.draw();
++  renderer.displayBuffer();
++}
+diff --git a/src/activities/settings/InkQuestLogActivity.h b/src/activities/settings/InkQuestLogActivity.h
+new file mode 100644
+index 000000000..fb9c1d484
+--- /dev/null
++++ b/src/activities/settings/InkQuestLogActivity.h
+@@ -0,0 +1,27 @@
++#pragma once
++
++#include "activities/Activity.h"
++#include "components/ArticlePanel.h"
++#include "components/TextPager.h"
++
++// What InkQuest changed, newest version first. Shown once after an update and
++// at any time from Settings > System. The text comes from CHANGELOG.md.
++class InkQuestLogActivity final : public Activity {
++ public:
++  InkQuestLogActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
++      : Activity("InkQuestLog", renderer, mappedInput) {}
++
++  // True until the log of this version has been on screen.
++  static bool isNew();
++
++  void onEnter() override;
++  void onExit() override;
++  void loop() override;
++  void render(RenderLock&&) override;
++
++ private:
++  void turnPage(bool forward);
++
++  TextPager pager{renderer, false};
++  ArticlePanel panel{renderer, pager};
++};
+diff --git a/src/activities/settings/SettingsActivity.cpp b/src/activities/settings/SettingsActivity.cpp
+index 08759a615..1a9e561d6 100644
+--- a/src/activities/settings/SettingsActivity.cpp
++++ b/src/activities/settings/SettingsActivity.cpp
+@@ -41,6 +41,7 @@
+ #include "OpdsServerListActivity.h"
+ #include "QuickActions.h"
+ #include "QuickActionsActivity.h"
++#include "InkQuestLogActivity.h"
+ #include "ReleaseNotesActivity.h"
+ #include "ScreenCalibrationActivity.h"
+ #include "SdCardFontSystem.h"
+@@ -1608,6 +1609,10 @@ void SettingsActivity::toggleCurrentSetting() {
+         });
+         break;
+       }
++      case SettingAction::InkQuestLog:
++        startActivityForResult(std::make_unique<InkQuestLogActivity>(renderer, mappedInput),
++                               [this](const ActivityResult&) { requestUpdate(); });
++        break;
+       case SettingAction::ReleaseNotes: {
+         auto notes =
+             makeUniqueNoThrow<ReleaseNotesActivity>(renderer, mappedInput, ReleaseNotesActivity::Mode::FromSettings);
+diff --git a/src/activities/settings/SettingsActivity.h b/src/activities/settings/SettingsActivity.h
+index eb554ab24..3abf7429c 100644
+--- a/src/activities/settings/SettingsActivity.h
++++ b/src/activities/settings/SettingsActivity.h
+@@ -45,6 +45,7 @@ enum class SettingAction {
+   ControlsTapsGestures,
+   ControlsTwoFingerSwipe,
+   ControlsEdgeGestures,
++  InkQuestLog,
+   ReleaseNotes,
+   About,
+   PrepareBooksCharging,
+diff --git a/src/components/TextPager.cpp b/src/components/TextPager.cpp
+index d8601fcca..be017ff4d 100644
+--- a/src/components/TextPager.cpp
++++ b/src/components/TextPager.cpp
+@@ -285,7 +285,7 @@ void TextPager::open(std::string value, const int contentTop) {
+   countPages();
+   pageStarts.assign(1, 0);
+   nextStart = layoutPage(0);
+-  clock.showPage(false);
++  if (countsAsReading) clock.showPage(false);
+ }
+ 
+ void TextPager::countPages() {
+@@ -331,7 +331,7 @@ bool TextPager::next() {
+   if (nextStart >= text.size()) return false;
+   pageStarts.push_back(nextStart);
+   nextStart = layoutPage(nextStart);
+-  clock.showPage(true);
++  if (countsAsReading) clock.showPage(true);
+   return true;
+ }
+ 
+@@ -339,7 +339,7 @@ bool TextPager::previous() {
+   if (pageStarts.size() < 2) return false;
+   pageStarts.pop_back();
+   nextStart = layoutPage(pageStarts.back());
+-  clock.showPage(false);
++  if (countsAsReading) clock.showPage(false);
+   return true;
+ }
+ 
+diff --git a/src/components/TextPager.h b/src/components/TextPager.h
+index 1f2912142..e574dd764 100644
+--- a/src/components/TextPager.h
++++ b/src/components/TextPager.h
+@@ -12,7 +12,9 @@
+ // other kinds see util/TextMarks.h. The time it is open counts as reading.
+ class TextPager {
+  public:
+-  explicit TextPager(GfxRenderer& renderer) : renderer(renderer) {}
++  // Reading time is counted for articles, not for texts about the device.
++  explicit TextPager(GfxRenderer& renderer, bool countsAsReading = true)
++      : renderer(renderer), countsAsReading(countsAsReading) {}
+ 
+   void open(std::string value, int contentTop);
+   // Call when the article is left.
+@@ -57,6 +59,7 @@ class TextPager {
+   std::string takeLine(const std::string& paragraph, size_t& at, const Look& look, int width) const;
+ 
+   GfxRenderer& renderer;
++  const bool countsAsReading;
+   ReadingClock clock;
+   std::string text;
+   std::vector<size_t> pageStarts;  // Pages shown so far; the last one is on screen
+-- 
+2.43.0
+

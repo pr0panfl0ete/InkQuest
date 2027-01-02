@@ -1,0 +1,527 @@
+From f39b295588aa7e3a70ddef34890f0d9f3349b486 Mon Sep 17 00:00:00 2001
+From: pr0panfl0ete <pr0panfl0ete@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 12:45:42 +0100
+Subject: [PATCH] Gleichmaessige Statuszeile, Statistikblock immer sichtbar,
+ Uhr stellt sich selbst
+
+---
+ src/InkQuestProfile.cpp              |  24 +++-
+ src/activities/home/HomeActivity.cpp |   5 +
+ src/components/StatsHomeUi.cpp       | 193 +++++++++++++++++----------
+ src/components/StatsHomeUi.h         |   4 +-
+ src/network/HomeWeather.cpp          |  48 ++++++-
+ src/network/HomeWeather.h            |   6 +-
+ 6 files changed, 197 insertions(+), 83 deletions(-)
+
+diff --git a/src/InkQuestProfile.cpp b/src/InkQuestProfile.cpp
+index a4391aa1a..73c19fa58 100644
+--- a/src/InkQuestProfile.cpp
++++ b/src/InkQuestProfile.cpp
+@@ -4,13 +4,12 @@
+ #include <Logging.h>
+ 
+ #include <cstdio>
++#include <string>
+ 
+ #include "CrossPointSettings.h"
+ 
+-void applyInkQuestProfileOnce() {
+-  constexpr char MARKER[] = "/.crosspoint/inkquest_profile";
+-  if (Storage.exists(MARKER)) return;
+-
++namespace {
++void applyFirstProfile() {
+   SETTINGS.uiTheme = CrossPointSettings::READING_HOME;
+   snprintf(SETTINGS.languageCode, sizeof(SETTINGS.languageCode), "DE");
+ 
+@@ -26,9 +25,24 @@ void applyInkQuestProfileOnce() {
+   SETTINGS.sleepScreenCoverMode = CrossPointSettings::CROP;
+   SETTINGS.sleepScreenCoverFilter = CrossPointSettings::NO_FILTER;
+   SETTINGS.quickResumeSleepScreen = CrossPointSettings::QUICK_RESUME_NEVER;
++}
++}  // namespace
++
++void applyInkQuestProfileOnce() {
++  constexpr char MARKER[] = "/.crosspoint/inkquest_profile";
++  constexpr char CURRENT = '2';
++  std::string applied;
++  if (Storage.exists(MARKER)) Storage.readFileToString("PROF", MARKER, 8, applied);
++  const char previous = applied.empty() ? '0' : applied[0];
++  if (previous >= CURRENT) return;
++
++  // Since 2: Home needs the daily counters and shows the clock.
++  SETTINGS.trackReadingStats = 1;
++  SETTINGS.hideClock = CrossPointSettings::HIDE_CLOCK_NEVER;
++  if (previous < '1') applyFirstProfile();
+ 
+   // Without the marker the profile is applied again, so write it only after the settings.
+-  if (!SETTINGS.saveToFile() || !Storage.writeFile(MARKER, "1")) {
++  if (!SETTINGS.saveToFile() || !Storage.writeFile(MARKER, "2")) {
+     LOG_ERR("PROF", "Cannot save InkQuest profile");
+   }
+ }
+diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
+index 9ffb0333b..9885578a5 100644
+--- a/src/activities/home/HomeActivity.cpp
++++ b/src/activities/home/HomeActivity.cpp
+@@ -1604,6 +1604,11 @@ void HomeActivity::loop() {
+   }
+   if (statsHomeUi && weather.poll(!quickActionsPopup.isActive() && !mappedInput.wasScreenTouchDown(touchX, touchY)) ==
+                          HomeWeather::Event::Repaint) {
++    {
++      // The refresh may have set the clock, which decides what "today" is.
++      RenderLock lock;
++      loadReadingHomeStats();
++    }
+     requestUpdate();
+   }
+ 
+diff --git a/src/components/StatsHomeUi.cpp b/src/components/StatsHomeUi.cpp
+index 3e3c5eac2..9481f2892 100644
+--- a/src/components/StatsHomeUi.cpp
++++ b/src/components/StatsHomeUi.cpp
+@@ -2,6 +2,8 @@
+ 
+ #include <BoardConfig.h>
+ #include <GfxRenderer.h>
++#include <HalClock.h>
++#include <HalPowerManager.h>
+ #include <HalScreenCalibration.h>
+ #include <I18n.h>
+ #include <Logging.h>
+@@ -11,6 +13,7 @@
+ 
+ #include "CrossPointSettings.h"
+ #include "MappedInputManager.h"
++#include "HeaderDate.h"
+ #include "UiAppHelpers.h"
+ #include "UITheme.h"
+ #include "activities/reader/DailyReadingStats.h"
+@@ -79,6 +82,14 @@ WeatherLook weatherLook(const int code, const bool day) {
+   return {icon_weather_cloud_24, StrId::STR_WEATHER_CLOUDY};
+ }
+ 
++void formatTotal(const uint32_t seconds, char* text, const size_t size) {
++  if (seconds == 0) {
++    snprintf(text, size, "0m");
++  } else {
++    formatCompactReadingDuration(seconds, text, size);
++  }
++}
++
+ int percentOf(const float progress) { return std::clamp(static_cast<int>(progress + 0.5f), 0, 100); }
+ }  // namespace
+ 
+@@ -104,7 +115,7 @@ void StatsHomeUi::loadWeek(const GlobalReadingStats& globalStats) {
+   streak = 0;
+   todayIndex = -1;
+   ReadingStatsDateTime now;
+-  if (!data.showStats || !getCurrentLocalDailyReadingDateTime(now)) return;
++  if (!data.showStats || !SETTINGS.clockDateHasBeenSynced || !getCurrentLocalDailyReadingDateTime(now)) return;
+ 
+   todayIndex = readingStatsDayOfWeekIndex(now.date);
+   const uint32_t today = readingStatsDayIndex(now.date);
+@@ -139,7 +150,6 @@ void StatsHomeUi::draw(UiScreen& screen) {
+   const int screenW = renderer.getScreenWidth();
+   const int left = std::max(safe.x, metrics.headerSidePadding);
+   const int width = std::min(safe.x + safe.width, screenW - metrics.headerSidePadding) - left;
+-  const auto header = UITheme::getHeaderRect(renderer, metrics.homeTopPadding);
+   const int bottom = safe.y + safe.height;
+ 
+   // The icon row keeps the panel's calibrated corners clear, as on the cover grid Home.
+@@ -157,11 +167,11 @@ void StatsHomeUi::draw(UiScreen& screen) {
+                      static_cast<int16_t>(std::max(0, height))};
+   };
+ 
+-  // The status text grows by 5 px per size step; the first rule follows its lower edge.
+-  const int statusSize = SETTINGS.displayStatusBarTextSize < 3 ? SETTINGS.displayStatusBarTextSize : 0;
+-  int y = UITheme::getTopStatusBarY(renderer) + renderer.getLineHeight(SMALL_FONT_ID) + 5 * statusSize + 8;
++  const int statusTop = UITheme::getTopStatusBarY(renderer);
++  int y = statusTop + renderer.getLineHeight(SMALL_FONT_ID) + 8;
+   const int contentBottom = tabRect.y - 4;
+-  drawStatusRow(screen, header.y, header.x, header.x + header.width, y);
++  drawStatusRow(screen, std::max(left, corners[0]), std::min(left + width, screenW - corners[1]), statusTop,
++                statusTop + renderer.getLineHeight(SMALL_FONT_ID));
+   rule(y);
+   y += SECTION_GAP;
+ 
+@@ -177,15 +187,14 @@ void StatsHomeUi::draw(UiScreen& screen) {
+   const int smallH = renderer.getLineHeight(SMALL_FONT_ID);
+   const int valueH = renderer.getLineHeight(UI_12_FONT_ID);
+   const int figuresH = smallH + 2 + valueH;
+-  const bool figures = data.showStats && todayIndex >= 0;
+   const bool covers = books->size() > 1;
+ 
+   // Covers take their share from the width; the chart absorbs what remains.
+   const int coverLabelH = 8 + PROGRESS_HEIGHT + 4 + smallH;
+   int coverW = (width - (COVER_COLUMNS - 1) * COLUMN_GAP) / COVER_COLUMNS;
+   int coverH = coverW * 3 / 2;
+-  const int fixed = FEATURED_COVER_HEIGHT + SECTION_GAP + (figures ? figuresH + 2 * SECTION_GAP : 0);
+-  const int chartReserve = figures && !landscape ? CHART_MIN_HEIGHT + 2 * SECTION_GAP : 0;
++  const int fixed = FEATURED_COVER_HEIGHT + SECTION_GAP + figuresH + 2 * SECTION_GAP;
++  const int chartReserve = !landscape ? CHART_MIN_HEIGHT + 2 * SECTION_GAP : 0;
+   const int maxCoverH = contentBottom - y - fixed - chartReserve - SECTION_GAP - coverLabelH;
+   if (coverH > maxCoverH) {
+     coverH = std::max(0, maxCoverH);
+@@ -199,71 +208,108 @@ void StatsHomeUi::draw(UiScreen& screen) {
+   rule(y);
+   y += SECTION_GAP;
+ 
+-  if (figures) {
+-    const int statsTop = y;
+-    drawFigures(section(y, figuresH));
+-    y += figuresH + SECTION_GAP;
+-    if (!landscape) {
+-      rule(y);
+-      y += SECTION_GAP;
+-      const int chartH = std::min(CHART_MAX_HEIGHT, contentBottom - y - SECTION_GAP - coverSection);
+-      drawWeekChart(section(y, chartH));
+-      y += chartH + SECTION_GAP;
+-    }
+-    if (data.hasStatsPage) {
+-      screen.frame().hit(section(statsTop, y - statsTop), SELECT, static_cast<int16_t>(STATS_ACTION), fui::InputTouch);
+-    }
+-    if (drawCoverRow) {
+-      rule(y);
+-      y += SECTION_GAP;
+-    }
++  const int statsTop = y;
++  drawFigures(section(y, figuresH));
++  y += figuresH + SECTION_GAP;
++  if (!landscape) {
++    rule(y);
++    y += SECTION_GAP;
++    const int chartH = std::min(CHART_MAX_HEIGHT, contentBottom - y - SECTION_GAP - coverSection);
++    drawWeekChart(section(y, chartH));
++    y += chartH + SECTION_GAP;
++  }
++  if (data.hasStatsPage) {
++    screen.frame().hit(section(statsTop, y - statsTop), SELECT, static_cast<int16_t>(STATS_ACTION), fui::InputTouch);
++  }
++  if (drawCoverRow) {
++    rule(y);
++    y += SECTION_GAP;
+   }
+   if (drawCoverRow) drawCovers(screen, section(y, coverH + coverLabelH), coverW, coverH);
+ }
+ 
+-void StatsHomeUi::drawStatusRow(UiScreen& screen, const int headerY, const int left, const int right,
+-                                const int bottom) {
+-  constexpr int ICON_SIZE = 24;
+-  constexpr int EDGE = 16;  // Ends with the rules below
+-  constexpr int ROOM_FOR_ITEMS = 300;
+-  const freeink::Icon* icon = &icon_weather_cloud_24;
+-  char text[64];
++void StatsHomeUi::describeWeather(const freeink::Icon*& icon, char* text, const size_t size) const {
++  icon = &icon_weather_cloud_24;
+   if (!weather.hasPlace()) {
+-    snprintf(text, sizeof(text), "%s", tr(STR_WEATHER_SET_PLACE));
+-  } else if (!weather.hasReading()) {
+-    snprintf(text, sizeof(text), "%s", weather.busy() ? "…" : problemText(weather.problem()));
++    snprintf(text, size, "%s", tr(STR_WEATHER_SET_PLACE));
++    return;
++  }
++  if (!weather.hasReading()) {
++    snprintf(text, size, "%s", weather.busy() ? "…" : problemText(weather.problem()));
++    return;
++  }
++  const auto& now = weather.conditions();
++  const auto look = weatherLook(now.code, now.isDay);
++  icon = &look.icon;
++  if (weather.busy()) {
++    snprintf(text, size, "%d° …", now.temperature);
++  } else if (weather.isOld()) {
++    // An old reading must not pass for the current weather.
++    const int64_t local = now.observedAt + (static_cast<int64_t>(SETTINGS.clockUtcOffsetQ) - 48) * 15 * 60;
++    snprintf(text, size, "%d° (%02d:%02d)", now.temperature, static_cast<int>(local / 3600 % 24),
++             static_cast<int>(local / 60 % 60));
+   } else {
+-    const auto& now = weather.conditions();
+-    const auto look = weatherLook(now.code, now.isDay);
+-    icon = &look.icon;
+-    const int temperature = snprintf(text, sizeof(text), "%d°", now.temperature);
+-    char detail[32];
+-    if (weather.busy()) {
+-      snprintf(detail, sizeof(detail), "…");
+-    } else if (weather.isOld()) {
+-      // An old reading must not pass for the current weather.
+-      const int64_t local = now.observedAt + (static_cast<int64_t>(SETTINGS.clockUtcOffsetQ) - 48) * 15 * 60;
+-      snprintf(detail, sizeof(detail), "(%02d:%02d)", static_cast<int>(local / 3600 % 24),
+-               static_cast<int>(local / 60 % 60));
+-    } else {
+-      snprintf(detail, sizeof(detail), "%s", I18N.get(look.label));
++    snprintf(text, size, "%d° %s", now.temperature, I18N.get(look.label));
++  }
++}
++
++// Time, date, battery and weather share one line: the outer items end with the
++// rules below, and the gaps between all of them are equal.
++void StatsHomeUi::drawStatusRow(UiScreen& screen, const int left, const int right, const int top, const int bottom) {
++  constexpr int WEATHER_ICON = 24;
++  constexpr int ICON_GAP = 4;
++  enum Item { Time, Date, Battery, Weather, ITEMS };
++  const auto& metrics = UITheme::getInstance().getMetrics();
++
++  char texts[ITEMS][64] = {};
++  if (!halClock.formatTime(texts[Time], sizeof(texts[Time]), SETTINGS.clockUtcOffsetQ, SETTINGS.clockFormat == 1) ||
++      !formatHeaderDateText(texts[Date], sizeof(texts[Date]))) {
++    // An unset clock would only show a wrong time.
++    texts[Time][0] = texts[Date][0] = '\0';
++  }
++  const uint16_t battery = powerManager.getBatteryPercentage();
++  snprintf(texts[Battery], sizeof(texts[Battery]), "%u%%", static_cast<unsigned>(battery));
++  const freeink::Icon* weatherIcon = nullptr;
++  describeWeather(weatherIcon, texts[Weather], sizeof(texts[Weather]));
++
++  int widths[ITEMS] = {};
++  int total = 0;
++  int count = 0;
++  for (int i = 0; i < ITEMS; ++i) {
++    if (texts[i][0] == '\0') continue;
++    widths[i] = renderer.getTextWidth(SMALL_FONT_ID, texts[i]);
++    if (i == Battery) widths[i] += ICON_GAP + metrics.batteryWidth;
++    if (i == Weather) widths[i] += ICON_GAP + WEATHER_ICON;
++    total += widths[i];
++    ++count;
++  }
++  const int space = std::max(0, right - left - total);
++  const int centerY = (top + bottom) / 2;
++  const int textY = centerY - renderer.getLineHeight(SMALL_FONT_ID) / 2;
++
++  int used = 0;
++  int position = 0;
++  for (int i = 0; i < ITEMS; ++i) {
++    if (widths[i] == 0) continue;
++    const int x = left + used + space * position / std::max(1, count - 1);
++    used += widths[i];
++    ++position;
++    if (i == Weather) {
++      drawLucideIcon(renderer, *weatherIcon, x, std::max(0, centerY - WEATHER_ICON / 2));
++      renderer.drawText(SMALL_FONT_ID, x + WEATHER_ICON + ICON_GAP, textY, texts[i]);
++      screen.frame().hit(fui::Rect{static_cast<int16_t>(x - 10), 0, static_cast<int16_t>(widths[i] + 30),
++                                   static_cast<int16_t>(bottom + 10)},
++                         SELECT, static_cast<int16_t>(WEATHER_ACTION), fui::InputTouch);
++      continue;
++    }
++    renderer.drawText(SMALL_FONT_ID, x, textY, texts[i]);
++    if (i == Battery) {
++      GUI.drawBatteryRight(renderer,
++                           Rect{x + widths[i] - metrics.batteryWidth, textY, metrics.batteryWidth,
++                                metrics.batteryHeight},
++                           battery, false);
+     }
+-    snprintf(text + temperature, sizeof(text) - temperature, " %s", detail);
+-    const int full = ICON_SIZE + 4 + renderer.getTextWidth(SMALL_FONT_ID, text);
+-    // Larger status text needs the room: keep the symbol and the temperature.
+-    if (right - left - full - EDGE < ROOM_FOR_ITEMS && !weather.isOld()) text[temperature] = '\0';
+   }
+-  const int textWidth = renderer.getTextWidth(SMALL_FONT_ID, text);
+-  const int x = right - EDGE - textWidth - 4 - ICON_SIZE;
+-  const Rect items{left, headerY, x - 4 - left, bottom - headerY};
+-  GUI.drawDisplayStatusBar(renderer, headerY, &items);
+-
+-  const int centerY = UITheme::getTopStatusBarY(renderer) + (bottom - 8 - UITheme::getTopStatusBarY(renderer)) / 2;
+-  drawLucideIcon(renderer, *icon, x, std::max(0, centerY - ICON_SIZE / 2));
+-  renderer.drawText(SMALL_FONT_ID, x + ICON_SIZE + 4, centerY + 1 - renderer.getLineHeight(SMALL_FONT_ID) / 2, text);
+-  screen.frame().hit(fui::Rect{static_cast<int16_t>(x - 8), 0, static_cast<int16_t>(right - x + 8),
+-                               static_cast<int16_t>(bottom + 6)},
+-                     SELECT, static_cast<int16_t>(WEATHER_ACTION), fui::InputTouch);
+ }
+ 
+ void StatsHomeUi::drawProgressBar(const int x, const int y, const int width, const int height, const float percent) {
+@@ -329,11 +375,16 @@ void StatsHomeUi::drawFeatured(UiScreen& screen, const fui::Rect rect, const int
+ void StatsHomeUi::drawFigures(const fui::Rect rect) {
+   constexpr int COLUMNS = 4;
+   char values[COLUMNS][24];
+-  formatCompactReadingDuration(weekSeconds[todayIndex], values[0], sizeof(values[0]));
+-  formatCompactReadingDuration(weekTotal, values[1], sizeof(values[1]));
+-  formatCompactReadingDuration(sevenDayAverage, values[2], sizeof(values[2]));
+-  snprintf(values[3], sizeof(values[3]), "%u %s", static_cast<unsigned>(streak),
+-           streak == 1 ? tr(STR_STATS_DAY) : tr(STR_STATS_DAYS));
++  if (todayIndex >= 0) {
++    formatTotal(weekSeconds[todayIndex], values[0], sizeof(values[0]));
++    formatTotal(weekTotal, values[1], sizeof(values[1]));
++    formatTotal(sevenDayAverage, values[2], sizeof(values[2]));
++    snprintf(values[3], sizeof(values[3]), "%u %s", static_cast<unsigned>(streak),
++             streak == 1 ? tr(STR_STATS_DAY) : tr(STR_STATS_DAYS));
++  } else {
++    // Without a set clock no day can be told from another.
++    for (auto& value : values) snprintf(value, sizeof(value), "–");
++  }
+   const char* labels[COLUMNS] = {tr(STR_STATS_TODAY_LBL), tr(STR_HOME_THIS_WEEK), tr(STR_STATS_SEVEN_DAY_AVG_LBL),
+                                  tr(STR_HOME_STREAK)};
+   const int smallH = renderer.getLineHeight(SMALL_FONT_ID);
+diff --git a/src/components/StatsHomeUi.h b/src/components/StatsHomeUi.h
+index 6c1af5b3b..a74b1d57d 100644
+--- a/src/components/StatsHomeUi.h
++++ b/src/components/StatsHomeUi.h
+@@ -41,8 +41,8 @@ class StatsHomeUi final : public CoverGridHomeUi {
+ 
+   void draw(UiScreen& screen) override;
+   void loadWeek(const GlobalReadingStats& globalStats);
+-  // Status row with the weather on its right; the configured items share the rest.
+-  void drawStatusRow(UiScreen& screen, int headerY, int left, int right, int bottom);
++  void describeWeather(const freeink::Icon*& icon, char* text, size_t size) const;
++  void drawStatusRow(UiScreen& screen, int left, int right, int top, int bottom);
+   void drawFeatured(UiScreen& screen, freeink::ui::Rect rect, int coverHeight);
+   void drawFigures(freeink::ui::Rect rect);
+   void drawWeekChart(freeink::ui::Rect rect);
+diff --git a/src/network/HomeWeather.cpp b/src/network/HomeWeather.cpp
+index 0c367adb4..15de1ce8e 100644
+--- a/src/network/HomeWeather.cpp
++++ b/src/network/HomeWeather.cpp
+@@ -1,6 +1,7 @@
+ #include "HomeWeather.h"
+ 
+ #include <ArduinoJson.h>
++#include <HalClock.h>
+ #include <HalPowerManager.h>
+ #include <HalStorage.h>
+ #include <Logging.h>
+@@ -10,6 +11,7 @@
+ #include <cmath>
+ #include <cstdio>
+ 
++#include "CrossPointSettings.h"
+ #include "HttpDownloader.h"
+ #include "WifiCredentialStore.h"
+ #include "WifiUtils.h"
+@@ -22,9 +24,13 @@ constexpr int64_t REFRESH_SECONDS = 60 * 60;
+ constexpr int64_t RETRY_SECONDS = 30 * 60;
+ constexpr int64_t OLD_SECONDS = 3 * 60 * 60;
+ constexpr int64_t EXPIRED_SECONDS = 24 * 60 * 60;
++constexpr int64_t CLOCK_SYNC_SECONDS = 7 * 24 * 60 * 60;
+ constexpr uint32_t JOIN_TIMEOUT_MS = 12000;
+ [[maybe_unused]] constexpr uint16_t MIN_BATTERY_PERCENT = 15;
+ 
++// One automatic attempt per start while the clock is unset: the throttle below needs a clock.
++bool clockAttempted = false;
++
+ std::string encodeQuery(const std::string& value) {
+   static constexpr char HEX_DIGITS[] = "0123456789ABCDEF";
+   std::string out;
+@@ -83,6 +89,7 @@ void HomeWeather::load() {
+   current.isDay = doc["day"] | true;
+   current.observedAt = doc["at"] | static_cast<int64_t>(0);
+   lastAttempt = doc["tried"] | static_cast<int64_t>(0);
++  lastClockSync = doc["clock"] | static_cast<int64_t>(0);
+ }
+ 
+ bool HomeWeather::save() const {
+@@ -97,6 +104,7 @@ bool HomeWeather::save() const {
+   doc["day"] = current.isDay;
+   doc["at"] = current.observedAt;
+   doc["tried"] = lastAttempt;
++  doc["clock"] = lastClockSync;
+   String out;
+   serializeJson(doc, out);
+   Storage.mkdir("/.crosspoint");
+@@ -133,7 +141,10 @@ bool HomeWeather::start(const bool requestedByUser) {
+   if (!requestedByUser) {
+     const int64_t now = trustedtime::wallNow();
+     // Without a clock the age is unknown, so only a missing reading is fetched.
+-    if (now == 0 ? lastAttempt != 0 || current.observedAt != 0
++    const bool setClock = !clockIsSet() && !clockAttempted;
++    if (setClock) {
++      clockAttempted = true;
++    } else if (now == 0 ? lastAttempt != 0 || current.observedAt != 0
+                  : (now >= current.observedAt && now - current.observedAt < REFRESH_SECONDS) ||
+                        (now >= lastAttempt && now - lastAttempt < RETRY_SECONDS)) {
+       return false;
+@@ -185,7 +196,10 @@ HomeWeather::Event HomeWeather::poll(const bool inputIdle) {
+ 
+   if (!hasActiveStationWifiConnection()) {
+     finish(Problem::NoConnection);
+-  } else if (!located && !fetchPlace()) {
++    return Event::Repaint;
++  }
++  syncClock();
++  if (!located && !fetchPlace()) {
+     finish(lastProblem == Problem::PlaceUnknown ? Problem::PlaceUnknown : Problem::NoData);
+   } else {
+     finish(fetchConditions() ? Problem::None : Problem::NoData);
+@@ -210,6 +224,24 @@ void HomeWeather::finish(const Problem problem) {
+   save();
+ }
+ 
++bool HomeWeather::clockIsSet() { return SETTINGS.clockHasBeenSynced != 0 && SETTINGS.clockDateHasBeenSynced != 0; }
++
++void HomeWeather::syncClock() {
++  const int64_t now = trustedtime::wallNow();
++  if (!halClock.isAvailable() ||
++      (clockIsSet() && now != 0 && now >= lastClockSync && now - lastClockSync < CLOCK_SYNC_SECONDS)) {
++    return;
++  }
++  if (!halClock.syncFromNTP()) return;
++  trustedtime::note();
++  lastClockSync = trustedtime::wallNow();
++  if (!clockIsSet()) {
++    SETTINGS.clockHasBeenSynced = 1;
++    SETTINGS.clockDateHasBeenSynced = 1;
++    SETTINGS.saveToFile();
++  }
++}
++
+ bool HomeWeather::fetchPlace() {
+   JsonDocument doc;
+   if (!request("https://geocoding-api.open-meteo.com/v1/search?count=1&language=de&format=json&name=" +
+@@ -233,15 +265,23 @@ bool HomeWeather::fetchPlace() {
+ 
+ bool HomeWeather::fetchConditions() {
+   // Two decimals are about a kilometre: enough for weather, no exact address.
+-  char url[176];
++  char url[200];
+   snprintf(url, sizeof(url),
+            "https://api.open-meteo.com/v1/forecast?latitude=%.2f&longitude=%.2f"
+-           "&current=temperature_2m,weather_code,is_day&timeformat=unixtime&forecast_days=1",
++           "&current=temperature_2m,weather_code,is_day&timeformat=unixtime&timezone=auto&forecast_days=1",
+            static_cast<double>(latitude), static_cast<double>(longitude));
+   JsonDocument doc;
+   if (!request(url, doc)) return false;
+   const JsonObjectConst now = doc["current"];
+   if (!now["temperature_2m"].is<float>() || !now["weather_code"].is<int>()) return false;
++  if (doc["utc_offset_seconds"].is<int>()) {
++    // Settings count quarter hours from UTC-12:00.
++    const int offset = doc["utc_offset_seconds"].as<int>() / 900 + 48;
++    if (offset >= 0 && offset <= 104 && offset != SETTINGS.clockUtcOffsetQ) {
++      SETTINGS.clockUtcOffsetQ = static_cast<uint8_t>(offset);
++      SETTINGS.saveToFile();
++    }
++  }
+   current.temperature = static_cast<int>(lroundf(now["temperature_2m"].as<float>()));
+   current.code = static_cast<uint8_t>(now["weather_code"].as<int>());
+   current.isDay = (now["is_day"] | 1) != 0;
+diff --git a/src/network/HomeWeather.h b/src/network/HomeWeather.h
+index dfcdc02ce..71b415243 100644
+--- a/src/network/HomeWeather.h
++++ b/src/network/HomeWeather.h
+@@ -5,7 +5,8 @@
+ 
+ // Current conditions for the reading-statistics Home, from open-meteo.com
+ // (free for private use, no account). The place is entered on the device and
+-// stays on the SD card.
++// stays on the SD card. The same connection keeps the clock and its time zone
++// right, daylight saving time included.
+ class HomeWeather {
+  public:
+   enum class Step : uint8_t { Idle, Joining, Requesting };
+@@ -44,6 +45,8 @@ class HomeWeather {
+ 
+  private:
+   bool save() const;
++  static bool clockIsSet();
++  void syncClock();
+   bool fetchPlace();
+   bool fetchConditions();
+   void finish(Problem problem);
+@@ -55,6 +58,7 @@ class HomeWeather {
+   float longitude = 0;
+   Conditions current;
+   int64_t lastAttempt = 0;
++  int64_t lastClockSync = 0;
+   Step step = Step::Idle;
+   Problem lastProblem = Problem::None;
+   bool ownsConnection = false;
+-- 
+2.43.0
+

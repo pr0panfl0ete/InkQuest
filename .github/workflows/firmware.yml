@@ -1,0 +1,100 @@
+name: Firmware bauen
+
+# Holt die neueste CrossInk-Version, spielt die Anpassungen aus patches/ ein,
+# baut die Firmware fuer den Xteink X4 Pro und veroeffentlicht sie als Release.
+# Passt eine Anpassung nicht mehr, bricht der Lauf ab und es erscheint kein Release.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["patches/**", "REVISION", ".github/workflows/firmware.yml"]
+  schedule:
+    - cron: "17 4 * * *"
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: firmware
+  cancel-in-progress: false
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  # Dieselben Download-Adressen wie in der offiziellen CrossInk-Firmware.
+  CROSSINK_ASSET_BASE_URL: https://crossink-languages.s3.us-east-1.amazonaws.com/v1/
+  CROSSINK_FONT_BASE_URL: http://crossink-fonts.s3.us-east-1.amazonaws.com/
+
+jobs:
+  bauen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Versionen vergleichen
+        id: v
+        run: bash scripts/version.sh
+
+      - name: CrossInk laden
+        if: steps.v.outputs.neu == 'ja'
+        run: git clone --branch "${{ steps.v.outputs.upstream }}" --recurse-submodules https://github.com/uxjulia/CrossInk.git crossink
+
+      - name: Anpassungen einspielen
+        if: steps.v.outputs.neu == 'ja'
+        run: bash scripts/anpassen.sh crossink "$GITHUB_REPOSITORY" "${{ steps.v.outputs.version }}" "${{ steps.v.outputs.upstream }}"
+
+      - uses: ./crossink/.github/actions/setup-platformio
+        if: steps.v.outputs.neu == 'ja'
+        with:
+          cache-scope: x4-pro
+          cache-packages: "false"
+
+      - name: Firmware bauen
+        if: steps.v.outputs.neu == 'ja'
+        working-directory: crossink
+        env:
+          CROSSINK_RELEASE_VERSION: ${{ steps.v.outputs.version }}
+        run: pio run -j2 -e x4-pro
+
+      - name: Release veroeffentlichen
+        if: steps.v.outputs.neu == 'ja'
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          UPSTREAM: ${{ steps.v.outputs.upstream }}
+        run: |
+          set -euo pipefail
+          bin="crossink/.pio/build/x4-pro/firmware-x4-pro-v$VERSION.bin"
+          test -s "$bin"
+          # Sicherheitscheck: richtige Plattform, richtiges Geraet, eigene Update-Adresse.
+          grep -aq "repos/$GITHUB_REPOSITORY/releases/latest" "$bin"
+          grep -aq "$VERSION" "$bin"
+          gh release create "v$VERSION" "$bin" --repo "$GITHUB_REPOSITORY" --latest \
+            --title "InkQuest v$VERSION" \
+            --notes "$(python3 scripts/log.py release "$VERSION" "$UPSTREAM")"
+
+      # Nur beim taeglichen Lauf: dann hat sich CrossInk geaendert, nicht InkQuest.
+      # Ein Fehler beim Melden soll den Lauf nicht scheitern lassen.
+      - name: Neue CrossInk-Version melden
+        if: success() && github.event_name == 'schedule' && steps.v.outputs.neu == 'ja'
+        continue-on-error: true
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          UPSTREAM: ${{ steps.v.outputs.upstream }}
+        run: |
+          gh issue create --repo "$GITHUB_REPOSITORY" --assignee "$GITHUB_REPOSITORY_OWNER" \
+            --title "CrossInk $UPSTREAM ist eingebaut: InkQuest $VERSION" \
+            --body "Das Update liegt bereit. Was sich in CrossInk geaendert hat: https://github.com/uxjulia/CrossInk/releases/tag/$UPSTREAM"
+
+      - name: Problem melden
+        if: failure() && github.event_name == 'schedule'
+        continue-on-error: true
+        env:
+          UPSTREAM: ${{ steps.v.outputs.upstream }}
+        run: |
+          title="CrossInk $UPSTREAM passt noch nicht zu InkQuest"
+          # Der Lauf wiederholt sich jeden Morgen, die Meldung nicht.
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 --json title --jq '.[].title')
+          if grep -qxF "$title" <<< "$open"; then exit 0; fi
+          gh issue create --repo "$GITHUB_REPOSITORY" --assignee "$GITHUB_REPOSITORY_OWNER" --title "$title" \
+            --body "Der Bau ist fehlgeschlagen, es gibt kein neues Update. Der Reader behaelt die bisherige Version. Ablauf: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

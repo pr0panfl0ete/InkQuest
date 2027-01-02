@@ -1,0 +1,397 @@
+From 0ae561a455ae0f24043ba8c672e9619a5e95903f Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 2 Jan 2027 13:18:10 +0100
+Subject: [PATCH] WLAN: nur das aktive Netz, Umschalten ausschliesslich auf
+ Wunsch
+
+---
+ lib/I18n/translations/english.yaml            |  5 +-
+ lib/I18n/translations/german.yaml             |  5 +-
+ src/activities/network/NetworksActivity.cpp   | 36 ++++---
+ src/activities/network/NetworksActivity.h     |  8 +-
+ .../network/WifiSelectionActivity.cpp         | 19 ++--
+ src/network/QuietWifi.cpp                     | 93 ++-----------------
+ src/network/QuietWifi.h                       | 20 +---
+ 7 files changed, 53 insertions(+), 133 deletions(-)
+
+diff --git a/lib/I18n/translations/english.yaml b/lib/I18n/translations/english.yaml
+index 762f18e27..054569a19 100644
+--- a/lib/I18n/translations/english.yaml
++++ b/lib/I18n/translations/english.yaml
+@@ -529,7 +529,6 @@ STR_ARTICLE_SIZE: "Size"
+ STR_READER_MORE_TEXT: "More text options"
+ STR_LIBRARY_READ: "Read"
+ STR_NETWORKS: "Wi-Fi and hotspots"
+-STR_NETWORKS_USE: "Use now"
+ STR_NETWORKS_PASSWORD: "Enter password"
+ STR_NETWORKS_REMOVE: "Remove"
+ STR_NETWORKS_NAME: "Network name"
+@@ -538,9 +537,9 @@ STR_NETWORKS_FULL: "No more than 8 networks"
+ STR_NETWORKS_JOINING: "Connecting …"
+ STR_NETWORKS_JOINED: "Connected to"
+ STR_NETWORKS_NOT_FOUND: "Out of reach"
+-STR_NETWORKS_PREFERRED: "Tried first"
++STR_NETWORKS_ACTIVE: "Active"
+ STR_NETWORKS_EMPTY: "No network saved yet"
+-STR_NETWORKS_HINT: "Otherwise the strongest saved one is used."
++STR_NETWORKS_HINT: "Only the active network is used."
+ STR_NETWORKS_NEARBY: "Search nearby"
+ STR_NETWORKS_BY_HAND: "Enter by hand"
+ STR_QUICK_PANEL: "Quick access"
+diff --git a/lib/I18n/translations/german.yaml b/lib/I18n/translations/german.yaml
+index 94b2fd8d6..8fd7a605e 100644
+--- a/lib/I18n/translations/german.yaml
++++ b/lib/I18n/translations/german.yaml
+@@ -427,7 +427,6 @@ STR_ARTICLE_SIZE: "Größe"
+ STR_READER_MORE_TEXT: "Weitere Textoptionen"
+ STR_LIBRARY_READ: "Gelesen"
+ STR_NETWORKS: "WLAN und Hotspots"
+-STR_NETWORKS_USE: "Jetzt verwenden"
+ STR_NETWORKS_PASSWORD: "Passwort eingeben"
+ STR_NETWORKS_REMOVE: "Entfernen"
+ STR_NETWORKS_NAME: "Name des Netzes"
+@@ -436,9 +435,9 @@ STR_NETWORKS_FULL: "Mehr als 8 Netze gehen nicht"
+ STR_NETWORKS_JOINING: "Verbinde …"
+ STR_NETWORKS_JOINED: "Verbunden mit"
+ STR_NETWORKS_NOT_FOUND: "Nicht erreichbar"
+-STR_NETWORKS_PREFERRED: "Wird zuerst versucht"
++STR_NETWORKS_ACTIVE: "Aktiv"
+ STR_NETWORKS_EMPTY: "Noch kein Netz gespeichert"
+-STR_NETWORKS_HINT: "Sonst nimmt InkQuest das stärkste gespeicherte Netz."
++STR_NETWORKS_HINT: "Nur das aktive Netz wird benutzt."
+ STR_NETWORKS_NEARBY: "Netz in der Nähe suchen"
+ STR_NETWORKS_BY_HAND: "Von Hand eintragen"
+ STR_QUICK_PANEL: "Schnellzugriff"
+diff --git a/src/activities/network/NetworksActivity.cpp b/src/activities/network/NetworksActivity.cpp
+index ed9b3746d..53946755f 100644
+--- a/src/activities/network/NetworksActivity.cpp
++++ b/src/activities/network/NetworksActivity.cpp
+@@ -24,6 +24,7 @@ constexpr int ROW_HEIGHT = 60;
+ constexpr int ACTION_HEIGHT = 56;
+ constexpr int ACTIONS = 2;
+ constexpr int ICON = 24;
++constexpr int MENU_WIDTH = 60;
+ constexpr uint32_t NOTICE_MS = 2500;
+ }  // namespace
+ 
+@@ -67,21 +68,24 @@ Rect NetworksActivity::actionRect(const int index) const {
+   return Rect{content.x, content.y + content.height - (ACTIONS - index) * ACTION_HEIGHT, content.width, ACTION_HEIGHT};
+ }
+ 
+-void NetworksActivity::testNetwork(const std::string& name) {
+-  WIFI_STORE.setLastConnectedSsid(name);  // From now on the first one to be tried
+-  reload();
+-  tested = name;
++Rect NetworksActivity::menuRect(const int index) const {
++  const Rect row = rowRect(index);
++  return Rect{row.x + row.width - MENU_WIDTH, row.y, MENU_WIDTH, row.height};
++}
++
++void NetworksActivity::useNetwork(const std::string& name) {
++  previous = WIFI_STORE.getLastConnectedSsid();
++  WIFI_STORE.setLastConnectedSsid(name);
+   testing = wifi.start() == QuietWifi::State::Joining;
++  if (!testing) WIFI_STORE.setLastConnectedSsid(previous);
+   showNotice(testing ? tr(STR_NETWORKS_JOINING) : tr(STR_WEATHER_NO_CONNECTION), testing ? 0 : NOTICE_MS);
+ }
+ 
+ void NetworksActivity::openMenu(const int index) {
+   const std::string name = networks[static_cast<size_t>(index)].name;
+-  const std::vector<std::string> options = {tr(STR_NETWORKS_USE), tr(STR_NETWORKS_PASSWORD), tr(STR_NETWORKS_REMOVE)};
++  const std::vector<std::string> options = {tr(STR_NETWORKS_PASSWORD), tr(STR_NETWORKS_REMOVE)};
+   menu.show(name.c_str(), options, 0, [this, name](const int choice) {
+     if (choice == 0) {
+-      testNetwork(name);
+-    } else if (choice == 1) {
+       enterPassword(name);
+     } else {
+       WIFI_STORE.removeCredential(name);
+@@ -144,7 +148,8 @@ void NetworksActivity::loop() {
+     if (state != QuietWifi::State::Joining) {
+       testing = false;
+       const bool ready = state == QuietWifi::State::Ready;
+-      const std::string joined = ready ? WIFI_STORE.getLastConnectedSsid() : "";
++      const std::string joined = WIFI_STORE.getLastConnectedSsid();
++      if (!ready) WIFI_STORE.setLastConnectedSsid(previous);
+       wifi.stop();
+       reload();
+       showNotice(ready ? (std::string(tr(STR_NETWORKS_JOINED)) + " " + joined).c_str() : tr(STR_NETWORKS_NOT_FOUND),
+@@ -161,10 +166,14 @@ void NetworksActivity::loop() {
+   if (testing) return;
+   const auto tapped = [&](const Rect& rect) { return mappedInput.wasTapInRect(rect.x, rect.y, rect.width, rect.height); };
+   for (int i = 0; i < static_cast<int>(networks.size()); ++i) {
+-    if (tapped(rowRect(i))) {
++    if (tapped(menuRect(i))) {
+       openMenu(i);
+       return;
+     }
++    if (tapped(rowRect(i))) {
++      useNetwork(networks[static_cast<size_t>(i)].name);
++      return;
++    }
+   }
+   if (tapped(actionRect(0))) {
+     searchNearby();
+@@ -183,15 +192,18 @@ void NetworksActivity::render(RenderLock&&) {
+     const Rect row = rowRect(i);
+     const auto& network = networks[static_cast<size_t>(i)];
+     if (i > 0) InfoPage::drawDottedRow(renderer, row.x, row.y, row.width);
++    if (network.active) renderer.fillRect(row.x - 10, row.y + 12, 4, row.height - 24);
+     drawLucideIcon(renderer, icon_wifi_24, row.x + 4, row.y + (row.height - ICON) / 2);
+     const int x = row.x + ICON + 20;
+-    const int height = textH + (network.preferred ? smallH + 2 : 0);
++    const int height = textH + (network.active ? smallH + 2 : 0);
+     const int y = row.y + (row.height - height) / 2;
+     renderer.drawText(UI_10_FONT_ID, x, y,
+-                      renderer.truncatedText(UI_10_FONT_ID, network.name.c_str(), row.x + row.width - x,
++                      renderer.truncatedText(UI_10_FONT_ID, network.name.c_str(), menuRect(i).x - x,
+                                              EpdFontFamily::BOLD).c_str(),
+                       true, EpdFontFamily::BOLD);
+-    if (network.preferred) renderer.drawText(SMALL_FONT_ID, x, y + textH + 2, tr(STR_NETWORKS_PREFERRED));
++    if (network.active) renderer.drawText(SMALL_FONT_ID, x, y + textH + 2, tr(STR_NETWORKS_ACTIVE));
++    const Rect more = menuRect(i);
++    drawLucideIcon(renderer, icon_ellipsis_vertical_32, more.x + more.width - 36, more.y + (more.height - 32) / 2);
+   }
+   const Rect first = actionRect(0);
+   if (networks.empty()) {
+diff --git a/src/activities/network/NetworksActivity.h b/src/activities/network/NetworksActivity.h
+index b91e42b76..8a99beade 100644
+--- a/src/activities/network/NetworksActivity.h
++++ b/src/activities/network/NetworksActivity.h
+@@ -23,14 +23,16 @@ class NetworksActivity final : public Activity {
+  private:
+   struct Network {
+     std::string name;
+-    bool preferred = false;
++    bool active = false;
+   };
+ 
+   void reload();
+   Rect rowRect(int index) const;
+   Rect actionRect(int index) const;
+   void openMenu(int index);
+-  void testNetwork(const std::string& name);
++  Rect menuRect(int index) const;
++  // Switches to a network; the previous one stays active when it cannot be reached.
++  void useNetwork(const std::string& name);
+   void searchNearby();
+   void enterName();
+   void enterPassword(const std::string& name);
+@@ -40,7 +42,7 @@ class NetworksActivity final : public Activity {
+   OptionPopup menu;
+   QuietWifi wifi;
+   bool testing = false;
+-  std::string tested;
++  std::string previous;
+   std::string notice;
+   uint32_t noticeUntil = 0;
+ };
+diff --git a/src/activities/network/WifiSelectionActivity.cpp b/src/activities/network/WifiSelectionActivity.cpp
+index 3e88fcd3a..b1d4e4772 100644
+--- a/src/activities/network/WifiSelectionActivity.cpp
++++ b/src/activities/network/WifiSelectionActivity.cpp
+@@ -624,17 +624,14 @@ bool WifiSelectionActivity::tryAutoConnectCredential(const WifiCredential& cred)
+ }
+ 
+ bool WifiSelectionActivity::tryNextSavedNetworkFromScan() {
+-  for (const auto& network : networks) {
+-    if (!network.hasSavedPassword || hasAttemptedAutoSsid(network.ssid)) {
+-      continue;
+-    }
+-
+-    const auto cred = WIFI_STORE.findCredential(network.ssid);
+-    if (cred && tryAutoConnectCredential(*cred)) {
+-      return true;
+-    }
+-  }
+-  return false;
++  // Only the active network is joined without being asked. Any other saved one,
++  // such as the hotspot of the phone, waits in the list until it is chosen.
++  const std::string active = WIFI_STORE.getLastConnectedSsid();
++  const bool visible = std::any_of(networks.begin(), networks.end(),
++                                   [&](const WifiNetworkInfo& network) { return network.ssid == active; });
++  if (!visible || hasAttemptedAutoSsid(active)) return false;
++  const auto cred = WIFI_STORE.findCredential(active);
++  return cred && tryAutoConnectCredential(*cred);
+ }
+ 
+ void WifiSelectionActivity::handleAutoConnectFailure() {
+diff --git a/src/network/QuietWifi.cpp b/src/network/QuietWifi.cpp
+index e657a260b..f420593e9 100644
+--- a/src/network/QuietWifi.cpp
++++ b/src/network/QuietWifi.cpp
+@@ -3,22 +3,11 @@
+ #include <Logging.h>
+ #include <WiFi.h>
+ 
+-#include <algorithm>
+-
+ #include "WifiCredentialStore.h"
+ #include "WifiUtils.h"
+ 
+ namespace {
+ constexpr uint32_t JOIN_TIMEOUT_MS = 12000;
+-constexpr uint32_t FIRST_TIMEOUT_MS = 7000;  // While another saved network may be closer
+-constexpr uint32_t SCAN_TIMEOUT_MS = 8000;
+-constexpr uint32_t SETTLE_MS = 700;  // The status of the previous attempt may linger
+-}  // namespace
+-
+-void QuietWifi::join(const std::string& ssid, const std::string& password) {
+-  joining = ssid;
+-  WiFi.begin(ssid.c_str(), password.c_str());
+-  stepStarted = millis();
+ }
+ 
+ QuietWifi::State QuietWifi::start() {
+@@ -26,7 +15,8 @@ QuietWifi::State QuietWifi::start() {
+   if (WiFi.getMode() != WIFI_MODE_NULL) return state = State::Failed;  // Another feature is using the radio
+ 
+   auto credential = WIFI_STORE.findCredential(WIFI_STORE.getLastConnectedSsid());
+-  if (!credential) credential = WIFI_STORE.getCredentialAt(0);
++  // Never picks one of several by itself: a hotspot costs the phone its battery.
++  if (!credential && WIFI_STORE.getCredentialCount() == 1) credential = WIFI_STORE.getCredentialAt(0);
+   if (!credential) return state = State::NoNetwork;
+   WiFi.persistent(false);
+   if (!WiFi.mode(WIFI_STA)) {
+@@ -34,92 +24,27 @@ QuietWifi::State QuietWifi::start() {
+     return state = State::Failed;
+   }
+   ownsConnection = true;
+-  scanning = scanned = false;
+-  candidates.clear();
+-  join(credential->ssid, credential->password);
++  WiFi.begin(credential->ssid.c_str(), credential->password.c_str());
++  joinStarted = millis();
+   return state = State::Joining;
+ }
+ 
+-void QuietWifi::readScan(const int count) {
+-  std::vector<std::pair<int, std::string>> found;
+-  for (int i = 0; i < count; ++i) {
+-    const std::string ssid = WiFi.SSID(i).c_str();
+-    if (ssid.empty() || ssid == joining || !WIFI_STORE.hasSavedCredential(ssid)) continue;
+-    const int strength = WiFi.RSSI(i);
+-    const auto same = std::find_if(found.begin(), found.end(), [&](const auto& entry) { return entry.second == ssid; });
+-    if (same == found.end()) {
+-      found.emplace_back(strength, ssid);
+-    } else {
+-      same->first = std::max(same->first, strength);
+-    }
+-  }
+-  std::sort(found.begin(), found.end());
+-  candidates.clear();
+-  for (auto& entry : found) candidates.push_back(std::move(entry.second));
+-  WiFi.scanDelete();
+-  LOG_INF("WIFI", "%u other saved networks nearby", static_cast<unsigned>(candidates.size()));
+-}
+-
+-QuietWifi::State QuietWifi::tryNext() {
+-  if (!scanned && WIFI_STORE.getCredentialCount() > 1) {
+-    scanned = true;
+-    WiFi.disconnect(false);
+-    scanning = true;
+-    stepStarted = millis();
+-    WiFi.scanNetworks(true);
+-    return state;
+-  }
+-  while (!candidates.empty()) {
+-    const auto credential = WIFI_STORE.findCredential(candidates.back());
+-    candidates.pop_back();
+-    if (!credential) continue;
+-    WiFi.disconnect(false);
+-    join(credential->ssid, credential->password);
+-    return state;
+-  }
+-  return fail();
+-}
+-
+-QuietWifi::State QuietWifi::fail() {
+-  LOG_INF("WIFI", "Background join failed");
+-  stop();
+-  return state = State::Failed;
+-}
+-
+ QuietWifi::State QuietWifi::poll() {
+   if (state != State::Joining && state != State::Ready) return state;
+-  if (!scanning && hasActiveStationWifiConnection()) {
+-    if (state == State::Joining && !joining.empty() && joining != WIFI_STORE.getLastConnectedSsid()) {
+-      WIFI_STORE.setLastConnectedSsid(joining);  // First choice next time
+-    }
+-    return state = State::Ready;
+-  }
+-  if (state == State::Ready) return fail();
+-
+-  const uint32_t elapsed = millis() - stepStarted;
+-  if (scanning) {
+-    const int count = WiFi.scanComplete();
+-    if (count < 0 && elapsed < SCAN_TIMEOUT_MS) return state;
+-    scanning = false;
+-    readScan(count);
+-    return tryNext();
+-  }
+-  const bool alternatives = !scanned && WIFI_STORE.getCredentialCount() > 1;
+-  const auto status = WiFi.status();
+-  const bool refused = elapsed >= SETTLE_MS && (status == WL_NO_SSID_AVAIL || status == WL_CONNECT_FAILED);
+-  if (elapsed >= (alternatives ? FIRST_TIMEOUT_MS : JOIN_TIMEOUT_MS) || (refused && (alternatives || scanned))) {
+-    return tryNext();
++  if (hasActiveStationWifiConnection()) return state = State::Ready;
++  if (state == State::Ready || millis() - joinStarted >= JOIN_TIMEOUT_MS) {
++    LOG_INF("WIFI", "Background join failed");
++    stop();
++    state = State::Failed;
+   }
+   return state;
+ }
+ 
+ void QuietWifi::stop() {
+   if (ownsConnection) {
+-    if (scanning) WiFi.scanDelete();
+     WiFi.disconnect(true);
+     WiFi.mode(WIFI_OFF);
+     ownsConnection = false;
+   }
+-  scanning = false;
+   state = State::Off;
+ }
+diff --git a/src/network/QuietWifi.h b/src/network/QuietWifi.h
+index dfce900ba..32dd9dd68 100644
+--- a/src/network/QuietWifi.h
++++ b/src/network/QuietWifi.h
+@@ -1,13 +1,9 @@
+ #pragma once
+ 
+ #include <cstdint>
+-#include <string>
+-#include <vector>
+ 
+-// Joins a saved Wi-Fi in the background, without a screen of its own, and
+-// switches the radio off again afterwards. The last used network comes first;
+-// when it is out of reach, the strongest saved one nearby takes over, such as
+-// the hotspot of the phone. An existing connection is left alone.
++// Joins the active Wi-Fi, and no other one, in the background, without a screen of its own, and
++// switches the radio off again afterwards. An existing connection is left alone.
+ class QuietWifi {
+  public:
+   enum class State : uint8_t { Off, Joining, Ready, NoNetwork, Failed };
+@@ -20,17 +16,7 @@ class QuietWifi {
+   void stop();
+ 
+  private:
+-  void join(const std::string& ssid, const std::string& password);
+-  // Joins the next candidate, or scans for candidates once.
+-  State tryNext();
+-  void readScan(int count);
+-  State fail();
+-
+   State state = State::Off;
+   bool ownsConnection = false;
+-  bool scanning = false;
+-  bool scanned = false;
+-  uint32_t stepStarted = 0;
+-  std::string joining;
+-  std::vector<std::string> candidates;  // Weakest first
++  uint32_t joinStarted = 0;
+ };
+-- 
+2.43.0
+

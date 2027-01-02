@@ -1,0 +1,454 @@
+From f595fc69231509a855b78db51a080c9212129e77 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 20:51:03 +0100
+Subject: [PATCH] Artikelseiten: eigener Abruf ohne Grenze fuer Kopfdaten, mit
+ Grund bei Ablehnung
+
+---
+ lib/I18n/translations/english.yaml        |   6 +-
+ lib/I18n/translations/german.yaml         |   6 +-
+ src/activities/util/NewspaperActivity.cpp |  10 +-
+ src/network/ArticleReader.cpp             |  40 ++--
+ src/network/ArticleReader.h               |   1 +
+ src/network/Newspaper.h                   |   1 +
+ src/network/PageRequest.cpp               | 236 ++++++++++++++++++++++
+ src/network/PageRequest.h                 |  31 +++
+ 8 files changed, 291 insertions(+), 40 deletions(-)
+ create mode 100644 src/network/PageRequest.cpp
+ create mode 100644 src/network/PageRequest.h
+
+diff --git a/lib/I18n/translations/english.yaml b/lib/I18n/translations/english.yaml
+index 98074e817..266cfa6fa 100644
+--- a/lib/I18n/translations/english.yaml
++++ b/lib/I18n/translations/english.yaml
+@@ -581,10 +581,10 @@ STR_NEWSPAPER: "News"
+ STR_NEWS_FRONT: "Today"
+ STR_NEWS_PROGRESS: "Loading %d of %d …"
+ STR_NEWS_LOADING_ARTICLE: "Loading the whole article …"
+-STR_NEWS_EXCERPT_ONLY: "The page has no further text."
++STR_NEWS_EXCERPT_ONLY: "The page has no further text"
+ STR_NEWS_PAID: "Paid article – only this excerpt is free."
+-STR_NEWS_REFUSED: "The site does not hand out the article (status %d)."
+-STR_NEWS_NOT_LOADED: "The whole article could not be loaded right now."
++STR_NEWS_REFUSED: "The site does not hand out the article"
++STR_NEWS_NOT_LOADED: "The whole article could not be loaded right now"
+ STR_NEWS_MISSING: "Without %s"
+ STR_NEWS_SECTION_EMPTY: "No current articles"
+ STR_NEWS_AS_OF: "As of %s"
+diff --git a/lib/I18n/translations/german.yaml b/lib/I18n/translations/german.yaml
+index b8d615b3c..3030b941f 100644
+--- a/lib/I18n/translations/german.yaml
++++ b/lib/I18n/translations/german.yaml
+@@ -479,10 +479,10 @@ STR_NEWSPAPER: "Zeitung"
+ STR_NEWS_FRONT: "Heute"
+ STR_NEWS_PROGRESS: "Lade %d von %d …"
+ STR_NEWS_LOADING_ARTICLE: "Ganzer Artikel wird geladen …"
+-STR_NEWS_EXCERPT_ONLY: "Auf der Seite steht kein weiterer Text."
++STR_NEWS_EXCERPT_ONLY: "Auf der Seite steht kein weiterer Text"
+ STR_NEWS_PAID: "Bezahlartikel – frei ist nur dieser Anriss."
+-STR_NEWS_REFUSED: "Die Seite gibt den Artikel nicht heraus (Meldung %d)."
+-STR_NEWS_NOT_LOADED: "Der ganze Artikel ließ sich gerade nicht laden."
++STR_NEWS_REFUSED: "Die Seite gibt den Artikel nicht heraus"
++STR_NEWS_NOT_LOADED: "Der ganze Artikel ließ sich gerade nicht laden"
+ STR_NEWS_MISSING: "Ohne %s"
+ STR_NEWS_SECTION_EMPTY: "Keine aktuellen Meldungen"
+ STR_NEWS_AS_OF: "Stand %s"
+diff --git a/src/activities/util/NewspaperActivity.cpp b/src/activities/util/NewspaperActivity.cpp
+index 505c925fe..6293acfe7 100644
+--- a/src/activities/util/NewspaperActivity.cpp
++++ b/src/activities/util/NewspaperActivity.cpp
+@@ -111,13 +111,11 @@ std::string NewspaperActivity::excerptNote() const {
+   switch (paper.outcome()) {
+     case Outcome::Paid:
+       return tr(STR_NEWS_PAID);
+-    case Outcome::Refused: {
+-      char text[96];
+-      snprintf(text, sizeof(text), tr(STR_NEWS_REFUSED), paper.httpStatus());
+-      return text;
+-    }
++    case Outcome::Refused:
++      return std::string(tr(STR_NEWS_REFUSED)) + " (" + std::to_string(paper.httpStatus()) +
++             (paper.failure().empty() ? "" : ": " + paper.failure()) + ")";
+     case Outcome::Failed:
+-      return tr(STR_NEWS_NOT_LOADED);
++      return std::string(tr(STR_NEWS_NOT_LOADED)) + " (" + paper.failure() + ")";
+     default:
+       break;
+   }
+diff --git a/src/network/ArticleReader.cpp b/src/network/ArticleReader.cpp
+index f739e9bd0..9c68c4163 100644
+--- a/src/network/ArticleReader.cpp
++++ b/src/network/ArticleReader.cpp
+@@ -9,11 +9,10 @@
+ #include <iterator>
+ 
+ #include "FeedReader.h"
+-#include "HttpDownloader.h"
++#include "PageRequest.h"
+ #include "util/TextMarks.h"
+ 
+ namespace {
+-constexpr size_t MAX_PAGE_BYTES = 4 * 1024 * 1024;
+ constexpr size_t MAX_PENDING_BYTES = 512 * 1024;
+ constexpr size_t MAX_TEXT_BYTES = 64 * 1024;
+ constexpr size_t MAX_CONTAINERS = 8000;
+@@ -121,42 +120,27 @@ bool isSideNote(const std::string& line) {
+ 
+ ArticleReader::Result ArticleReader::load(const std::string& url) {
+   Result result;
+-  // The address is for the browser from "#" on.
+-  const std::string address = url.substr(0, url.find('#'));
+   for (int attempt = 0; attempt < 2; ++attempt) {
+     ArticleReader reader;
+-    HttpRequestDiagnostics answer;
+-    size_t bytes = 0;
+-    // Some servers turn requests down that do not say what they want.
+-    static const std::vector<HttpDownloader::Header> HEADERS = {{"Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8"},
+-                                                                {"Accept-Language", "de,en;q=0.5"},
+-                                                                {"Accept-Encoding", "identity"}};
+-    HttpDownloader::DownloadOptions options;
+-    options.headers = &HEADERS;
+-    // The second client has no limit for the size of the response headers, which are large on news sites.
+-    options.transport = attempt == 0 ? HttpDownloader::Transport::WOLFSSL : HttpDownloader::Transport::ESP_HTTP;
+-    options.maxBytes = MAX_PAGE_BYTES;
+-    const auto loaded = HttpDownloader::streamUrl(
+-        address,
+-        [&reader, &bytes](const uint8_t* data, const size_t length) {
+-          bytes += length;
+-          reader.add(reinterpret_cast<const char*>(data), length);
+-          return !reader.paid;
+-        },
+-        nullptr, "", "", options, &answer);
++    PageRequest page;
++    const bool loaded = page.get(url, [&reader](const char* data, const size_t length) {
++      reader.add(data, length);
++      return !reader.paid;
++    });
+     result.text = reader.finish();
+-    result.status = answer.status;
+-    result.bytes = bytes;
++    result.status = page.status();
++    result.bytes = page.bytes();
++    result.reason = page.reason();
+     if (reader.paid) {
+       result.outcome = Outcome::Paid;
+-    } else if (loaded == HttpDownloader::OK) {
++    } else if (loaded) {
+       result.outcome = result.text.empty() ? Outcome::NoText : Outcome::Complete;
+     } else {
+-      result.outcome = answer.status >= 400 ? Outcome::Refused : Outcome::Failed;
++      result.outcome = page.status() >= 400 ? Outcome::Refused : Outcome::Failed;
+     }
+     // A page that broke off would read like a complete article.
+     if (result.outcome != Outcome::Complete) result.text.clear();
+-    LOG_INF("READ", "Outcome %d, status %d, %u bytes of text", static_cast<int>(result.outcome), answer.status,
++    LOG_INF("READ", "Outcome %d, status %d, %u bytes of text", static_cast<int>(result.outcome), result.status,
+             static_cast<unsigned>(result.text.size()));
+     if (result.outcome != Outcome::Failed) break;
+   }
+diff --git a/src/network/ArticleReader.h b/src/network/ArticleReader.h
+index efaa2a9e7..cbf650320 100644
+--- a/src/network/ArticleReader.h
++++ b/src/network/ArticleReader.h
+@@ -14,6 +14,7 @@ class ArticleReader {
+     Outcome outcome = Outcome::Failed;
+     int status = 0;    // Of the web server, when it refused
+     size_t bytes = 0;  // Size of the page
++    std::string reason;  // Why it was not loaded, as in PageRequest
+     std::string text;  // Only when complete
+   };
+   // The request blocks.
+diff --git a/src/network/Newspaper.h b/src/network/Newspaper.h
+index 2dffadcae..2c21eeb39 100644
+--- a/src/network/Newspaper.h
++++ b/src/network/Newspaper.h
+@@ -42,6 +42,7 @@ class Newspaper {
+   // How the last startArticle() ended.
+   ArticleReader::Outcome outcome() const { return wanted.outcome; }
+   int httpStatus() const { return wanted.status; }
++  const std::string& failure() const { return wanted.reason; }
+   size_t pageBytes() const { return wanted.bytes; }
+ 
+   bool startEdition();
+diff --git a/src/network/PageRequest.cpp b/src/network/PageRequest.cpp
+new file mode 100644
+index 000000000..efe11e47c
+--- /dev/null
++++ b/src/network/PageRequest.cpp
+@@ -0,0 +1,236 @@
++#include "PageRequest.h"
++
++#include <AppVersion.h>
++#include <Arduino.h>
++#include <Logging.h>
++#include <SecureClient.h>
++#include <WiFi.h>
++
++#include <algorithm>
++#include <cstdlib>
++#include <cstring>
++#include <vector>
++
++#include "FeedReader.h"
++#include "HttpRedirectPolicy.h"
++#include "util/UrlUtils.h"
++
++namespace {
++constexpr int MAX_REDIRECTS = 6;
++constexpr uint32_t TIMEOUT_MS = 15000;
++constexpr size_t MAX_HEADER_BYTES = 128 * 1024;
++constexpr size_t KEPT_LINE = 4096;  // A longer header line is read but cut
++constexpr size_t MAX_PAGE_BYTES = 4 * 1024 * 1024;
++constexpr size_t ANSWER_BYTES = 2048;  // Of the page that comes with an error
++constexpr size_t ANSWER_LETTERS = 60;
++
++// Reads a connection in blocks, as single bytes are slow through TLS.
++class Reader {
++ public:
++  explicit Reader(Client& client) : client(client), buffer(2048) {}
++
++  // Number of bytes ready in data(), 0 when the connection ended or timed out.
++  size_t fill() {
++    if (at < end) return end - at;
++    at = end = 0;
++    const uint32_t started = millis();
++    while (millis() - started < TIMEOUT_MS) {
++      const int count = client.read(buffer.data(), buffer.size());
++      if (count > 0) {
++        end = static_cast<size_t>(count);
++        return end;
++      }
++      if (!client.connected() && client.available() <= 0) return 0;
++      delay(2);
++    }
++    return 0;
++  }
++  const char* data() const { return reinterpret_cast<const char*>(buffer.data() + at); }
++  void take(const size_t count) { at += count; }
++
++  // Without the line end. total counts all bytes of it.
++  bool line(std::string& out, size_t& total) {
++    out.clear();
++    while (fill() > 0) {
++      const char* start = data();
++      const size_t ready = end - at;
++      const auto* found = static_cast<const char*>(std::memchr(start, '\n', ready));
++      const size_t length = found ? static_cast<size_t>(found - start) : ready;
++      out.append(start, std::min(length, KEPT_LINE - std::min(KEPT_LINE, out.size())));
++      total += length;
++      take(found ? length + 1 : length);
++      if (!found) continue;
++      if (!out.empty() && out.back() == '\r') out.pop_back();
++      return true;
++    }
++    return false;
++  }
++
++ private:
++  Client& client;
++  std::vector<uint8_t> buffer;
++  size_t at = 0;
++  size_t end = 0;
++};
++
++// "ERROR: The request could not be satisfied" from the page of an error.
++std::string messageOf(const std::string& html) {
++  const size_t title = html.find("<title");
++  const size_t from = title == std::string::npos ? std::string::npos : html.find('>', title);
++  const size_t to = from == std::string::npos ? std::string::npos : html.find("</", from);
++  std::string text = feed::htmlToText(to == std::string::npos ? html : html.substr(from + 1, to - from - 1));
++  text = feed::tidyLine(feed::toUtf8(text.substr(0, text.find('\n'))));
++  if (text.size() > ANSWER_LETTERS) {
++    size_t cut = ANSWER_LETTERS;
++    while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) --cut;
++    text = text.substr(0, cut) + "…";
++  }
++  return text;
++}
++}  // namespace
++
++PageRequest::Step PageRequest::load(const std::string& url, const bool plainHeaders, const Sink& onData,
++                                    std::string& location) {
++  code = 0;
++  received = 0;
++  HttpRedirectPolicy::Url target;
++  if (!HttpRedirectPolicy::parseUrl(url, target)) {
++    why = "Adresse";
++    return Step::Failed;
++  }
++  freeink::SecureClient secure;
++  WiFiClient open;
++  secure.setInsecure();  // As for feeds: the texts are public and nothing is sent along
++  secure.setTimeout(TIMEOUT_MS);
++  Client& client = target.https ? static_cast<Client&>(secure) : static_cast<Client&>(open);
++  if (!client.connect(target.host.c_str(), target.port)) {
++    client.stop();
++    why = "keine Verbindung";
++    return Step::Failed;
++  }
++  std::string host = target.host;
++  if (target.port != (target.https ? 443 : 80)) host += ":" + std::to_string(target.port);
++  std::string request = "GET " + UrlUtils::encodeUnsafeUrlChars(target.path) + " HTTP/1.1\r\nHost: " + host +
++                        "\r\nUser-Agent: " + AppVersion::userAgent() + "\r\n";
++  if (!plainHeaders) {
++    request += "Accept: text/html,application/xhtml+xml;q=0.9,*/*;q=0.8\r\nAccept-Language: de,en;q=0.5\r\n";
++  }
++  request += "Accept-Encoding: identity\r\nConnection: close\r\n\r\n";
++  if (client.write(reinterpret_cast<const uint8_t*>(request.data()), request.size()) != request.size()) {
++    client.stop();
++    why = "Senden";
++    return Step::Failed;
++  }
++
++  Reader reader(client);
++  std::string line;
++  size_t headerBytes = 0;
++  const auto fail = [&](const char* reason) {
++    client.stop();
++    why = reason;
++    return Step::Failed;
++  };
++  if (!reader.line(line, headerBytes) || line.size() < 12) return fail("keine Antwort");
++  code = std::atoi(line.c_str() + 9);
++  bool chunked = false;
++  bool packed = false;
++  bool hasLength = false;
++  size_t length = 0;
++  while (true) {
++    if (!reader.line(line, headerBytes) || headerBytes > MAX_HEADER_BYTES) return fail("Kopfdaten");
++    if (line.empty()) break;
++    const size_t colon = line.find(':');
++    if (colon == std::string::npos) continue;
++    std::string name = line.substr(0, colon);
++    std::transform(name.begin(), name.end(), name.begin(), [](const unsigned char c) { return std::tolower(c); });
++    const std::string value = feed::tidyLine(line.substr(colon + 1));
++    if (name == "location") location = value;
++    if (name == "transfer-encoding") chunked = value.find("chunked") != std::string::npos;
++    if (name == "content-encoding") packed = value != "identity";
++    if (name == "content-length") {
++      length = std::strtoul(value.c_str(), nullptr, 10);
++      hasLength = true;
++    }
++  }
++  LOG_INF("PAGE", "%s: %d, %u bytes of headers", target.host.c_str(), code, static_cast<unsigned>(headerBytes));
++  if (code >= 300 && code < 400 && !location.empty()) {
++    client.stop();
++    return Step::Redirect;
++  }
++  const bool refused = code != 200;
++  if (!refused && packed) return fail("gzip");
++
++  std::string answer;
++  bool stopped = false;
++  // Passes on count bytes, or all up to the end of the connection.
++  const auto body = [&](size_t count, const bool untilClosed) {
++    while ((count > 0 || untilClosed) && !stopped) {
++      const size_t ready = reader.fill();
++      if (ready == 0) return untilClosed;
++      const size_t part = untilClosed ? ready : std::min(ready, count);
++      received += part;
++      if (refused) {
++        answer.append(reader.data(), part);
++        stopped = answer.size() >= ANSWER_BYTES;
++      } else {
++        stopped = received > MAX_PAGE_BYTES || !onData(reader.data(), part);
++      }
++      reader.take(part);
++      if (!untilClosed) count -= part;
++    }
++    return true;
++  };
++  bool whole = true;
++  if (chunked) {
++    size_t ignored = 0;
++    while (whole && !stopped) {
++      if (!reader.line(line, ignored)) {
++        whole = false;
++        break;
++      }
++      char* parsed = nullptr;
++      const size_t count = std::strtoul(line.c_str(), &parsed, 16);
++      if (parsed == line.c_str()) whole = false;
++      if (!whole || count == 0) break;
++      whole = body(count, false) && (stopped || reader.line(line, ignored));
++    }
++  } else {
++    whole = body(length, !hasLength);
++  }
++  client.stop();
++  if (refused) {
++    why = packed ? "" : messageOf(answer);
++    return Step::Failed;
++  }
++  if (!whole) {
++    why = "Abbruch nach " + std::to_string(received / 1024) + " KB";
++    return Step::Failed;
++  }
++  why.clear();
++  return Step::Done;
++}
++
++bool PageRequest::get(const std::string& url, const Sink& onData) {
++  // The address is for the browser from "#" on.
++  std::string address = url.substr(0, url.find('#'));
++  bool plainHeaders = false;
++  for (int step = 0; step <= MAX_REDIRECTS; ++step) {
++    std::string location;
++    const Step result = load(address, plainHeaders, onData, location);
++    if (result == Step::Done) return true;
++    if (result == Step::Redirect) {
++      address = HttpRedirectPolicy::buildRedirectUrl(address, location);
++      address = address.substr(0, address.find('#'));
++      continue;
++    }
++    LOG_ERR("PAGE", "Failed: status %d, %s", code, why.c_str());
++    // Picky servers get the request that also works for their feeds.
++    if ((code == 400 || code == 406) && !plainHeaders) {
++      plainHeaders = true;
++      continue;
++    }
++    return false;
++  }
++  why = "Weiterleitungen";
++  return false;
++}
+diff --git a/src/network/PageRequest.h b/src/network/PageRequest.h
+new file mode 100644
+index 000000000..dabd1d4d0
+--- /dev/null
++++ b/src/network/PageRequest.h
+@@ -0,0 +1,31 @@
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++#include <functional>
++#include <string>
++
++// Loads a web page for reading. Unlike the client for feeds and downloads it
++// has no limit for the response headers, which are long on news sites, and it
++// keeps what the server says when it refuses.
++class PageRequest {
++ public:
++  // Gets the page in parts; returns false to stop early.
++  using Sink = std::function<bool(const char* data, size_t length)>;
++
++  // Blocks. True when the page arrived as a whole.
++  bool get(const std::string& url, const Sink& onData);
++  // Of the web server; 0 when there was no answer.
++  int status() const { return code; }
++  size_t bytes() const { return received; }
++  // Why it failed, in a few words, or the server's own message.
++  const std::string& reason() const { return why; }
++
++ private:
++  enum class Step : uint8_t { Done, Redirect, Failed };
++  Step load(const std::string& url, bool plainHeaders, const Sink& onData, std::string& location);
++
++  int code = 0;
++  size_t received = 0;
++  std::string why;
++};
+-- 
+2.43.0
+

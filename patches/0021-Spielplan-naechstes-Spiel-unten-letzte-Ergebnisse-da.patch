@@ -1,0 +1,36 @@
+From c316343e63b27164afe44ada0d8f2c6cbd878bd4 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 2 Jan 2027 12:03:22 +0100
+Subject: [PATCH] Spielplan: naechstes Spiel unten, letzte Ergebnisse darueber
+
+---
+ src/activities/util/FootballActivity.cpp | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/activities/util/FootballActivity.cpp b/src/activities/util/FootballActivity.cpp
+index 5406d0166..9ed121cd9 100644
+--- a/src/activities/util/FootballActivity.cpp
++++ b/src/activities/util/FootballActivity.cpp
+@@ -58,7 +58,6 @@ constexpr int COMPARISON_HEIGHT = 40;
+ constexpr uint32_t NOTICE_MS = 1500;
+ constexpr int BAR_HEIGHT = 5;
+ constexpr int FORM_CELL = 12;
+-constexpr int PAST_ROWS = 2;  // Results shown above the next match
+ 
+ using InfoPage::formatDate;
+ using InfoPage::formatTime;
+@@ -193,9 +192,10 @@ Rect FootballActivity::listRect() const {
+ 
+ int FootballActivity::visibleRows() const { return std::max(1, listRect().height / ROW_HEIGHT); }
+ 
++// The next match is the last row, with the latest results above it.
+ void FootballActivity::showNext() {
+   const int last = std::max(0, static_cast<int>(schedule.matches().size()) - visibleRows());
+-  topRow = std::clamp(static_cast<int>(schedule.nextIndex()) - PAST_ROWS, 0, last);
++  topRow = std::clamp(static_cast<int>(schedule.nextIndex()) - visibleRows() + 1, 0, last);
+ }
+ 
+ int FootballActivity::newsCount() const {
+-- 
+2.43.0
+
