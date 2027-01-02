@@ -30,9 +30,11 @@ Gelesene Artikel stehen in Zeitung und Eintracht-News grau. Gemerkt wird dafür 
 
 Artikel aus Zeitung, Eintracht-News und Wikipedia haben unter **Aa** eigene Einstellungen für Schriftart, Größe, Zeilenabstand und Licht. Bücher haben ihre eigenen, ebenfalls unter **Aa** im Buchmenü. Beide bleiben nach Neustart und Update erhalten. Die Zeit in einem Artikel zählt zur Lesezeit und zur Serie, nach denselben Regeln wie in Büchern, aber zu keinem Buch. Spielplan, Tabellen und Artikellisten zählen nicht.
 
+Merkliste: Das Lesezeichen oben in einem Artikel speichert ihn auf der SD-Karte, höchstens 200. Die Liste öffnet sich über dasselbe Symbol in der Zeitung und im Wikipedia-Verlauf und ist ohne WLAN lesbar.
+
 Wikipedia: **Globus** antippen, Begriff eingeben, Treffer wählen. Die letzten 15 Suchbegriffe stehen zum Antippen darunter. Das WLAN ist nur während des Ladens an. Die Texte stehen unter CC BY-SA 4.0.
 
-WLAN und Hotspots: von oben wischen und das WLAN-Symbol antippen. Benutzt wird immer nur das aktive Netz; auf ein anderes, zum Beispiel den Handy-Hotspot, schaltet der Reader nur nach einem Tipp um. Netze lassen sich auch am Rechner eintragen: in `InkQuest/wlan.txt` auf der SD-Karte je Zeile `Name;Passwort`. Der Reader übernimmt sie beim nächsten Start und löscht sie danach aus der Datei.
+WLAN und Hotspots: auf dem Startbildschirm das WLAN-Symbol antippen, von überall sonst von oben wischen. Die Seite zeigt, welche Netze gerade in Reichweite sind; der Kreispfeil sucht neu, der Stern setzt ein Netz als Favorit nach oben. Benutzt wird immer nur das aktive Netz; auf ein anderes, zum Beispiel den Handy-Hotspot, schaltet der Reader nur nach einem Tipp um. Netze lassen sich auch am Rechner eintragen: in `InkQuest/wlan.txt` auf der SD-Karte je Zeile `Name;Passwort`. Der Reader übernimmt sie beim nächsten Start und löscht sie danach aus der Datei.
 
 Deutsch und Englisch sind fest eingebaut. Die Sprachpakete von CrossInk passen nicht zu InkQuest und werden deshalb nicht angeboten.
 

@@ -1,0 +1,1701 @@
+From 21e3477408d316059b431757443e929449717215 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 2 Jan 2027 15:30:28 +0100
+Subject: [PATCH] Merkliste, WLAN-Favoriten, Neustart, Akku
+
+---
+ lib/I18n/translations/english.yaml            |  11 +-
+ lib/I18n/translations/german.yaml             |  11 +-
+ src/InkQuestLog.h                             |  10 +-
+ src/InkQuestProfile.cpp                       |  18 +-
+ src/SettingsList.h                            |   8 +-
+ src/activities/home/HomeActivity.cpp          |  20 +-
+ src/activities/home/HomeActivity.h            |   1 +
+ src/activities/network/NetworksActivity.cpp   | 103 +++++++++-
+ src/activities/network/NetworksActivity.h     |  16 +-
+ src/activities/settings/SettingsActivity.cpp  |  14 ++
+ src/activities/settings/SettingsActivity.h    |   2 +
+ src/activities/util/FootballActivity.cpp      |  18 +-
+ src/activities/util/FootballActivity.h        |   3 +
+ src/activities/util/NewspaperActivity.cpp     |  51 ++++-
+ src/activities/util/NewspaperActivity.h       |   5 +
+ src/activities/util/SavedArticlesActivity.cpp | 181 ++++++++++++++++++
+ src/activities/util/SavedArticlesActivity.h   |  32 ++++
+ src/activities/util/WikipediaActivity.cpp     |  40 +++-
+ src/activities/util/WikipediaActivity.h       |   7 +-
+ src/components/CoverGridHomeUi.cpp            |   2 +
+ src/components/CoverGridHomeUi.h              |   8 +-
+ src/components/StatsHomeUi.cpp                |   1 +
+ src/components/TextPager.h                    |   1 +
+ src/components/icons/markIcons.h              |  39 ++++
+ src/main.cpp                                  |   3 +-
+ src/network/HomeWeather.cpp                   |  14 +-
+ src/network/HomeWeather.h                     |   7 +-
+ src/network/Newspaper.cpp                     |   6 +-
+ src/network/Newspaper.h                       |   3 +-
+ src/network/QuietWifi.cpp                     |   4 +-
+ src/network/WifiScan.cpp                      |  70 +++++++
+ src/network/WifiScan.h                        |  29 +++
+ src/util/SavedArticles.cpp                    | 100 ++++++++++
+ src/util/SavedArticles.h                      |  35 ++++
+ 34 files changed, 827 insertions(+), 46 deletions(-)
+ create mode 100644 src/activities/util/SavedArticlesActivity.cpp
+ create mode 100644 src/activities/util/SavedArticlesActivity.h
+ create mode 100644 src/components/icons/markIcons.h
+ create mode 100644 src/network/WifiScan.cpp
+ create mode 100644 src/network/WifiScan.h
+ create mode 100644 src/util/SavedArticles.cpp
+ create mode 100644 src/util/SavedArticles.h
+
+diff --git a/lib/I18n/translations/english.yaml b/lib/I18n/translations/english.yaml
+index 401ea95d9..a7f408472 100644
+--- a/lib/I18n/translations/english.yaml
++++ b/lib/I18n/translations/english.yaml
+@@ -543,9 +543,18 @@ STR_NETWORKS_HINT: "Only the active network is used."
+ STR_NETWORKS_NEARBY: "Search nearby"
+ STR_NETWORKS_BY_HAND: "Enter by hand"
+ STR_QUICK_PANEL: "Quick access"
++STR_NETWORKS_LOOKING: "Searching …"
++STR_NETWORKS_IN_REACH: "In reach"
++STR_NETWORKS_OUT_OF_REACH: "Out of reach"
++STR_SAVED_ARTICLES: "Saved articles"
++STR_SAVED_ARTICLES_EMPTY: "No article saved yet"
++STR_SAVED_ARTICLES_OFFLINE: "Readable without Wi-Fi"
++STR_INKQUEST_VERSION: "InkQuest version"
++STR_RESTART_DEVICE: "Restart"
++STR_RESTART_CONFIRM: "Restart the reader?"
+ STR_INKQUEST_LOG: "InkQuest log"
+ STR_WIKI_CLEAR: "Clear history"
+-STR_WIKI_RECENT: "Recent searches"
++STR_WIKI_RECENT: "History"
+ STR_WIKI_SEARCHING: "Searching …"
+ STR_WIKI_NO_RESULTS: "Nothing found"
+ STR_WIKI_FAILED: "Wikipedia cannot be reached"
+diff --git a/lib/I18n/translations/german.yaml b/lib/I18n/translations/german.yaml
+index 8415f854c..5fb6f3a06 100644
+--- a/lib/I18n/translations/german.yaml
++++ b/lib/I18n/translations/german.yaml
+@@ -441,9 +441,18 @@ STR_NETWORKS_HINT: "Nur das aktive Netz wird benutzt."
+ STR_NETWORKS_NEARBY: "Netz in der Nähe suchen"
+ STR_NETWORKS_BY_HAND: "Von Hand eintragen"
+ STR_QUICK_PANEL: "Schnellzugriff"
++STR_NETWORKS_LOOKING: "Suche läuft …"
++STR_NETWORKS_IN_REACH: "In Reichweite"
++STR_NETWORKS_OUT_OF_REACH: "Nicht in Reichweite"
++STR_SAVED_ARTICLES: "Merkliste"
++STR_SAVED_ARTICLES_EMPTY: "Noch kein Artikel gemerkt"
++STR_SAVED_ARTICLES_OFFLINE: "Auch ohne WLAN lesbar"
++STR_INKQUEST_VERSION: "InkQuest-Version"
++STR_RESTART_DEVICE: "Neu starten"
++STR_RESTART_CONFIRM: "Reader neu starten?"
+ STR_INKQUEST_LOG: "InkQuest-Log"
+ STR_WIKI_CLEAR: "Verlauf löschen"
+-STR_WIKI_RECENT: "Letzte Suchen"
++STR_WIKI_RECENT: "Verlauf"
+ STR_WIKI_SEARCHING: "Suche …"
+ STR_WIKI_NO_RESULTS: "Nichts gefunden"
+ STR_WIKI_FAILED: "Wikipedia ist nicht erreichbar"
+diff --git a/src/InkQuestLog.h b/src/InkQuestLog.h
+index e9cca6417..199bdb234 100644
+--- a/src/InkQuestLog.h
++++ b/src/InkQuestLog.h
+@@ -1,7 +1,15 @@
+ #pragma once
+ 
+ // Created from CHANGELOG.md of the InkQuest repository.
+-inline constexpr char INKQUEST_LOG[] = R"LOG(== 2.1.0.26 (02.01.2027) ==
++inline constexpr char INKQUEST_LOG[] = R"LOG(== 2.1.0.27 (02.01.2027) ==
++• Merkliste: Lesezeichen im Artikel antippen, später ohne WLAN lesen (Zeitung, Eintracht, Wikipedia)
++• Einstellungen → System: oben stehen jetzt Version, Update-Suche und Neustart
++• WLAN-Symbol auf der Startseite: Netze als Favoriten, mit Anzeige, ob sie in Reichweite sind
++• Akku: Standby nach 5 statt 10 Minuten, falls nicht selbst eingestellt
++• Akku: Wetter alle 2 Stunden statt stündlich, nach Fehlversuchen seltener
++• Akku: WLAN gibt früher auf, wenn das Netz nicht da ist
++• Auch beim Einschlafen wird nie ein anderes als das aktive Netz benutzt
++== 2.1.0.26 (02.01.2027) ==
+ • Neu: dieses Log, auf dem Reader und im Projekt auf GitHub
+ • Nach einem Update erscheint es einmal von selbst
+ • GitHub meldet sich, wenn eine neue CrossInk-Version eingebaut wurde oder nicht mehr passt
+diff --git a/src/InkQuestProfile.cpp b/src/InkQuestProfile.cpp
+index 268714e48..b31216738 100644
+--- a/src/InkQuestProfile.cpp
++++ b/src/InkQuestProfile.cpp
+@@ -27,7 +27,7 @@ void applyFirstProfile() {
+ 
+ void applyInkQuestProfileOnce() {
+   constexpr char MARKER[] = "/.crosspoint/inkquest_profile";
+-  constexpr char CURRENT = '5';
++  constexpr char CURRENT = '6';
+   std::string applied;
+   if (Storage.exists(MARKER)) Storage.readFileToString("PROF", MARKER, 8, applied);
+   const char previous = applied.empty() ? '0' : applied[0];
+@@ -38,11 +38,15 @@ void applyInkQuestProfileOnce() {
+     snprintf(SETTINGS.languageCode, sizeof(SETTINGS.languageCode), "DE");
+     SETTINGS.languageCacheGeneration = 0;
+   }
+-  // Since 5 every page outside a book shows the line of Home, see TopBar.
+-  SETTINGS.displayStatusBar.slots = {ReaderStatusBarItem::Battery, ReaderStatusBarItem::Date,
+-                                     ReaderStatusBarItem::Clock};
+-  SETTINGS.displayStatusBarTextSize = 0;
+-  SETTINGS.libraryUseMetadata = 1;  // Titles and authors instead of file names
++  if (previous < '5') {
++    // Since 5 every page outside a book shows the line of Home, see TopBar.
++    SETTINGS.displayStatusBar.slots = {ReaderStatusBarItem::Battery, ReaderStatusBarItem::Date,
++                                       ReaderStatusBarItem::Clock};
++    SETTINGS.displayStatusBarTextSize = 0;
++    SETTINGS.libraryUseMetadata = 1;  // Titles and authors instead of file names
++  }
++  // Since 6: forgotten on the table it sleeps after five minutes, light included. An own choice stays.
++  if (SETTINGS.sleepTimeoutMinutes == 10) SETTINGS.sleepTimeoutMinutes = 5;
+   if (previous < '3') {
+     // Since 2: Home needs the daily counters and shows the clock.
+     SETTINGS.trackReadingStats = 1;
+@@ -51,7 +55,7 @@ void applyInkQuestProfileOnce() {
+   if (previous < '1') applyFirstProfile();
+ 
+   // Without the marker the profile is applied again, so write it only after the settings.
+-  if (!SETTINGS.saveToFile() || !Storage.writeFile(MARKER, "5")) {
++  if (!SETTINGS.saveToFile() || !Storage.writeFile(MARKER, "6")) {
+     LOG_ERR("PROF", "Cannot save InkQuest profile");
+   }
+ }
+diff --git a/src/SettingsList.h b/src/SettingsList.h
+index 53dbeeed1..b8b49d31b 100644
+--- a/src/SettingsList.h
++++ b/src/SettingsList.h
+@@ -1139,7 +1139,12 @@ inline std::vector<SettingInfo> buildDisplaySleepSettingsList(const std::vector<
+ 
+ inline std::vector<SettingInfo> buildSystemSettingsParentList(const std::vector<SettingInfo>& allSettings) {
+   std::vector<SettingInfo> systemSettings;
+-  systemSettings.reserve(13);
++  systemSettings.reserve(18);
++  systemSettings.push_back(SettingInfo::Action(StrId::STR_INKQUEST_VERSION, SettingAction::InkQuestVersion));
++#if !FREEINK_DEVICE_PICCO
++  systemSettings.push_back(SettingInfo::Action(StrId::STR_CHECK_UPDATES, SettingAction::CheckForUpdates));
++#endif
++  systemSettings.push_back(SettingInfo::Action(StrId::STR_RESTART_DEVICE, SettingAction::RestartDevice));
+   systemSettings.push_back(SettingInfo::Submenu(StrId::STR_SYSTEM_DEVICE, SettingAction::SystemDevice));
+   systemSettings.push_back(SettingInfo::Submenu(StrId::STR_SYSTEM_FILES_CACHE, SettingAction::SystemFilesCache));
+   systemSettings.push_back(SettingInfo::Submenu(StrId::STR_READING_STATS, SettingAction::SystemReadingStats));
+@@ -1154,7 +1159,6 @@ inline std::vector<SettingInfo> buildSystemSettingsParentList(const std::vector<
+   systemSettings.push_back(SettingInfo::Action(StrId::STR_PLUGINS, SettingAction::Plugins));
+ #if !FREEINK_DEVICE_PICCO
+   // Picco retains the vendor recovery slot and has no spare application slot.
+-  systemSettings.push_back(SettingInfo::Action(StrId::STR_CHECK_UPDATES, SettingAction::CheckForUpdates));
+   systemSettings.push_back(SettingInfo::Action(StrId::STR_SD_FIRMWARE_UPDATE, SettingAction::SdFirmwareUpdate));
+ #endif
+   systemSettings.push_back(SettingInfo::Action(StrId::STR_INKQUEST_LOG, SettingAction::InkQuestLog));
+diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
+index 7194af3f6..98622ba57 100644
+--- a/src/activities/home/HomeActivity.cpp
++++ b/src/activities/home/HomeActivity.cpp
+@@ -39,6 +39,8 @@
+ #include "RecentBookProgress.h"
+ #include "RecentBooksStore.h"
+ #include "SavedItemsHomeActivity.h"
++#include "WifiCredentialStore.h"
++#include "activities/network/NetworksActivity.h"
+ #include "activities/util/ConfirmationActivity.h"
+ #include "activities/util/FootballActivity.h"
+ #include "activities/util/NewspaperActivity.h"
+@@ -874,7 +876,6 @@ void HomeActivity::onEnter() {
+   if (UITheme::hasCoverGridHome()) {
+     if (UITheme::hasReadingHome()) {
+       auto statsHome = makeUniqueNoThrow<StatsHomeUi>(renderer);
+-      weather.load();
+       weatherCheckPending = true;
+       statsHomeUi = statsHome.get();
+       coverGridUi = std::move(statsHome);
+@@ -1077,6 +1078,8 @@ std::unique_ptr<Activity> HomeActivity::createFrontlightReadingStatsActivity() {
+ }
+ 
+ void HomeActivity::onFrontlightPanelOpened() {
++  // Home is not polled behind the panel, so a running refresh would leave the radio on.
++  weather.stop();
+   insetsBeforeFrontlightPanel = renderer.getViewableInsets();
+   themeBeforeFrontlightPanel = SETTINGS.uiTheme;
+   scaleBeforeFrontlightPanel = SETTINGS.uiScale;
+@@ -1087,6 +1090,7 @@ void HomeActivity::onFrontlightPanelOpened() {
+ }
+ 
+ void HomeActivity::onFrontlightPanelClosed() {
++  weatherCheckPending = statsHomeUi != nullptr;
+   if (themeBeforeFrontlightPanel != SETTINGS.uiTheme || scaleBeforeFrontlightPanel != SETTINGS.uiScale ||
+       filenameFontBeforeFrontlightPanel != filenameFontSystem.fingerprint() ||
+       statusSizeBeforeFrontlightPanel != SETTINGS.displayStatusBarTextSize ||
+@@ -1590,6 +1594,17 @@ void HomeActivity::openFootball() {
+                          [this](const ActivityResult&) { returnFromReading(); });
+ }
+ 
++void HomeActivity::openNetworks() {
++  weather.stop();
++  const std::string before = WIFI_STORE.getLastConnectedSsid();
++  startActivityForResult(std::make_unique<NetworksActivity>(renderer, mappedInput),
++                         [this, before](const ActivityResult&) {
++                           if (WIFI_STORE.getLastConnectedSsid() != before) weather.networkChanged();
++                           weatherCheckPending = true;
++                           requestUpdate();
++                         });
++}
++
+ void HomeActivity::openWeather() {
+   weather.stop();
+   startActivityForResult(std::make_unique<WeatherActivity>(renderer, mappedInput, weather),
+@@ -2287,6 +2302,9 @@ void HomeActivity::activateCoverGridSelection() {
+     case HomeTab::Football:
+       openFootball();
+       break;
++    case HomeTab::Networks:
++      openNetworks();
++      break;
+     case HomeTab::Settings:
+       onSettingsOpen();
+       break;
+diff --git a/src/activities/home/HomeActivity.h b/src/activities/home/HomeActivity.h
+index 50f5b10b6..6c0aeab48 100644
+--- a/src/activities/home/HomeActivity.h
++++ b/src/activities/home/HomeActivity.h
+@@ -149,6 +149,7 @@ class HomeActivity final : public Activity {
+   void loadReadingHomeStats();
+   void openWeather();
+   void openFootball();
++  void openNetworks();
+   void returnFromReading();
+   bool handleCoverLongPress();
+   void showBookActionMenu(int index);
+diff --git a/src/activities/network/NetworksActivity.cpp b/src/activities/network/NetworksActivity.cpp
+index 53946755f..7389a8bd7 100644
+--- a/src/activities/network/NetworksActivity.cpp
++++ b/src/activities/network/NetworksActivity.cpp
+@@ -1,7 +1,9 @@
+ #include "NetworksActivity.h"
+ 
+ #include <GfxRenderer.h>
++#include <HalStorage.h>
+ #include <I18n.h>
++#include <Logging.h>
+ #include <WiFi.h>
+ 
+ #include <algorithm>
+@@ -16,6 +18,7 @@
+ #include "components/UiAppHelpers.h"
+ #include "components/icons/libraryIcons.h"
+ #include "components/icons/listIcons.h"
++#include "components/icons/markIcons.h"
+ #include "fontIds.h"
+ #include "network/WifiCard.h"
+ 
+@@ -23,7 +26,9 @@ namespace {
+ constexpr int ROW_HEIGHT = 60;
+ constexpr int ACTION_HEIGHT = 56;
+ constexpr int ACTIONS = 2;
+-constexpr int ICON = 24;
++constexpr int ICON = 32;
++constexpr int STAR_WIDTH = ICON + 20;
++constexpr char FAVOURITES_PATH[] = "/.crosspoint/wlan_favoriten.txt";  // One name per line
+ constexpr int MENU_WIDTH = 60;
+ constexpr uint32_t NOTICE_MS = 2500;
+ }  // namespace
+@@ -32,12 +37,21 @@ void NetworksActivity::onEnter() {
+   Activity::onEnter();
+   WifiCard::prepareFile();
+   const int added = WifiCard::importNetworks();
++  std::string text;
++  if (Storage.exists(FAVOURITES_PATH)) Storage.readFileToString("WIFI", FAVOURITES_PATH, 1024, text);
++  for (size_t at = 0; at < text.size();) {
++    const size_t end = std::min(text.find('\n', at), text.size());
++    if (end > at) favourites.push_back(text.substr(at, end - at));
++    at = end + 1;
++  }
+   reload();
++  if (!networks.empty()) look();
+   if (added > 0) showNotice(tr(STR_NETWORKS_SAVED), NOTICE_MS);
+   requestUpdate();
+ }
+ 
+ void NetworksActivity::onExit() {
++  scan.stop();
+   wifi.stop();
+   Activity::onExit();
+ }
+@@ -45,7 +59,49 @@ void NetworksActivity::onExit() {
+ void NetworksActivity::reload() {
+   RenderLock lock(*this);
+   networks.clear();
+-  for (const auto& entry : WIFI_STORE.getCredentialSummaries()) networks.push_back({entry.ssid, entry.isLastConnected});
++  for (const auto& entry : WIFI_STORE.getCredentialSummaries()) {
++    const bool favourite = std::find(favourites.begin(), favourites.end(), entry.ssid) != favourites.end();
++    networks.push_back({entry.ssid, entry.isLastConnected, favourite});
++  }
++  std::stable_partition(networks.begin(), networks.end(), [](const Network& network) { return network.favourite; });
++}
++
++void NetworksActivity::saveFavourites() const {
++  String text;
++  for (const auto& name : favourites) {
++    text += name.c_str();
++    text += '\n';
++  }
++  Storage.mkdir("/.crosspoint");
++  if (!Storage.writeFile(FAVOURITES_PATH, text)) LOG_ERR("WIFI", "Cannot save %s", FAVOURITES_PATH);
++}
++
++void NetworksActivity::toggleFavourite(const int index) {
++  const std::string name = networks[static_cast<size_t>(index)].name;
++  const auto known = std::find(favourites.begin(), favourites.end(), name);
++  if (known == favourites.end()) {
++    favourites.push_back(name);
++  } else {
++    favourites.erase(known);
++  }
++  saveFavourites();
++  reload();
++  requestUpdate();
++}
++
++void NetworksActivity::look() {
++  scan.start();
++  requestUpdate();
++}
++
++std::string NetworksActivity::stateOf(const Network& network) const {
++  std::string text = network.active ? tr(STR_NETWORKS_ACTIVE) : "";
++  const char* reach = scan.running()                                   ? tr(STR_NETWORKS_LOOKING)
++                      : !scan.hasResult()                              ? ""
++                      : scan.contains(network.name) ? tr(STR_NETWORKS_IN_REACH)
++                                                    : tr(STR_NETWORKS_OUT_OF_REACH);
++  if (!text.empty() && reach[0] != '\0') text += " · ";
++  return text + reach;
+ }
+ 
+ void NetworksActivity::showNotice(const char* text, const uint32_t milliseconds) {
+@@ -73,7 +129,13 @@ Rect NetworksActivity::menuRect(const int index) const {
+   return Rect{row.x + row.width - MENU_WIDTH, row.y, MENU_WIDTH, row.height};
+ }
+ 
++Rect NetworksActivity::starRect(const int index) const {
++  const Rect row = rowRect(index);
++  return Rect{row.x, row.y, STAR_WIDTH, row.height};
++}
++
+ void NetworksActivity::useNetwork(const std::string& name) {
++  scan.stop();
+   previous = WIFI_STORE.getLastConnectedSsid();
+   WIFI_STORE.setLastConnectedSsid(name);
+   testing = wifi.start() == QuietWifi::State::Joining;
+@@ -89,6 +151,11 @@ void NetworksActivity::openMenu(const int index) {
+       enterPassword(name);
+     } else {
+       WIFI_STORE.removeCredential(name);
++      const auto known = std::find(favourites.begin(), favourites.end(), name);
++      if (known != favourites.end()) {
++        favourites.erase(known);
++        saveFavourites();
++      }
+       reload();
+       requestUpdate();
+     }
+@@ -97,6 +164,7 @@ void NetworksActivity::openMenu(const int index) {
+ }
+ 
+ void NetworksActivity::searchNearby() {
++  scan.stop();
+   startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput, false),
+                          [this](const ActivityResult&) {
+                            // Saving the network was the purpose; the radio is not needed any more.
+@@ -105,7 +173,7 @@ void NetworksActivity::searchNearby() {
+                              WiFi.mode(WIFI_OFF);
+                            }
+                            reload();
+-                           requestUpdate();
++                           look();
+                          });
+ }
+ 
+@@ -131,6 +199,7 @@ void NetworksActivity::enterPassword(const std::string& name) {
+           const bool saved = WIFI_STORE.addCredential(name, std::get<KeyboardResult>(result.data).text);
+           reload();
+           showNotice(saved ? tr(STR_NETWORKS_SAVED) : tr(STR_NETWORKS_FULL), NOTICE_MS);
++          if (saved) look();
+         }
+         requestUpdate();
+       });
+@@ -143,6 +212,10 @@ void NetworksActivity::loop() {
+     notice.clear();
+     requestUpdate();
+   }
++  if (scan.running()) {
++    RenderLock lock(*this);
++    if (scan.poll()) requestUpdate();
++  }
+   if (testing) {
+     const auto state = wifi.poll();
+     if (state != QuietWifi::State::Joining) {
+@@ -154,6 +227,7 @@ void NetworksActivity::loop() {
+       reload();
+       showNotice(ready ? (std::string(tr(STR_NETWORKS_JOINED)) + " " + joined).c_str() : tr(STR_NETWORKS_NOT_FOUND),
+                  NOTICE_MS);
++      look();
+     }
+   }
+   if (menu.handleInput(mappedInput, [this] { requestUpdate(); })) return;
+@@ -164,12 +238,21 @@ void NetworksActivity::loop() {
+     return;
+   }
+   if (testing) return;
++  const Rect again = TouchHeaderBackButton::trailingTouchRect(TouchHeaderBackButton::standardHeaderRect(renderer));
++  if (mappedInput.wasTapInRect(again.x, again.y, again.width, again.height)) {
++    look();
++    return;
++  }
+   const auto tapped = [&](const Rect& rect) { return mappedInput.wasTapInRect(rect.x, rect.y, rect.width, rect.height); };
+   for (int i = 0; i < static_cast<int>(networks.size()); ++i) {
+     if (tapped(menuRect(i))) {
+       openMenu(i);
+       return;
+     }
++    if (tapped(starRect(i))) {
++      toggleFavourite(i);
++      return;
++    }
+     if (tapped(rowRect(i))) {
+       useNetwork(networks[static_cast<size_t>(i)].name);
+       return;
+@@ -186,6 +269,8 @@ void NetworksActivity::render(RenderLock&&) {
+   if (menu.processRender(renderer, mappedInput)) return;
+   renderer.clearScreen();
+   TouchHeaderBackButton::drawCentered(renderer, TouchHeaderBackButton::standardHeaderRect(renderer), tr(STR_NETWORKS));
++  TouchHeaderBackButton::drawTrailingIcon(renderer, TouchHeaderBackButton::standardHeaderRect(renderer),
++                                          icon_refresh_cw_32);
+   const int textH = renderer.getLineHeight(UI_10_FONT_ID);
+   const int smallH = renderer.getLineHeight(SMALL_FONT_ID);
+   for (int i = 0; i < static_cast<int>(networks.size()); ++i) {
+@@ -193,17 +278,21 @@ void NetworksActivity::render(RenderLock&&) {
+     const auto& network = networks[static_cast<size_t>(i)];
+     if (i > 0) InfoPage::drawDottedRow(renderer, row.x, row.y, row.width);
+     if (network.active) renderer.fillRect(row.x - 10, row.y + 12, 4, row.height - 24);
+-    drawLucideIcon(renderer, icon_wifi_24, row.x + 4, row.y + (row.height - ICON) / 2);
+-    const int x = row.x + ICON + 20;
+-    const int height = textH + (network.active ? smallH + 2 : 0);
++    drawLucideIcon(renderer, network.favourite ? icon_star_filled_32 : icon_star_32, row.x + 4, row.y + (row.height - ICON) / 2);
++    const int x = row.x + STAR_WIDTH;
++    const std::string detail = stateOf(network);
++    const int height = textH + (detail.empty() ? 0 : smallH + 2);
+     const int y = row.y + (row.height - height) / 2;
+     renderer.drawText(UI_10_FONT_ID, x, y,
+                       renderer.truncatedText(UI_10_FONT_ID, network.name.c_str(), menuRect(i).x - x,
+                                              EpdFontFamily::BOLD).c_str(),
+                       true, EpdFontFamily::BOLD);
+-    if (network.active) renderer.drawText(SMALL_FONT_ID, x, y + textH + 2, tr(STR_NETWORKS_ACTIVE));
++    if (!detail.empty()) renderer.drawText(SMALL_FONT_ID, x, y + textH + 2, detail.c_str());
+     const Rect more = menuRect(i);
+     drawLucideIcon(renderer, icon_ellipsis_vertical_32, more.x + more.width - 36, more.y + (more.height - 32) / 2);
++    if (!network.active && scan.hasResult() && !scan.contains(network.name)) {
++      InfoPage::greyOut(renderer, Rect{x, row.y + 1, more.x - x, row.height - 2});
++    }
+   }
+   const Rect first = actionRect(0);
+   if (networks.empty()) {
+diff --git a/src/activities/network/NetworksActivity.h b/src/activities/network/NetworksActivity.h
+index 8a99beade..e1ed5d7a1 100644
+--- a/src/activities/network/NetworksActivity.h
++++ b/src/activities/network/NetworksActivity.h
+@@ -6,9 +6,10 @@
+ #include "activities/Activity.h"
+ #include "components/OptionPopup.h"
+ #include "network/QuietWifi.h"
++#include "network/WifiScan.h"
+ 
+-// Saved Wi-Fi networks and hotspots in one place: choose, test, add, remove.
+-// Opened from the panel that a swipe from the top edge pulls down.
++// Saved Wi-Fi networks and hotspots in one place: which are within reach, choose,
++// test, add, remove. Opened from Home and from the panel below the top edge.
+ class NetworksActivity final : public Activity {
+  public:
+   NetworksActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
+@@ -18,17 +19,24 @@ class NetworksActivity final : public Activity {
+   void onExit() override;
+   void loop() override;
+   void render(RenderLock&&) override;
+-  bool preventAutoSleep() override { return testing; }
++  bool preventAutoSleep() override { return testing || scan.running(); }
+ 
+  private:
+   struct Network {
+     std::string name;
+     bool active = false;
++    bool favourite = false;
+   };
+ 
+   void reload();
+   Rect rowRect(int index) const;
+   Rect actionRect(int index) const;
++  Rect starRect(int index) const;
++  void toggleFavourite(int index);
++  void saveFavourites() const;
++  // Looks which of the networks are on the air; joins none.
++  void look();
++  std::string stateOf(const Network& network) const;
+   void openMenu(int index);
+   Rect menuRect(int index) const;
+   // Switches to a network; the previous one stays active when it cannot be reached.
+@@ -41,6 +49,8 @@ class NetworksActivity final : public Activity {
+   std::vector<Network> networks;
+   OptionPopup menu;
+   QuietWifi wifi;
++  WifiScan scan;
++  std::vector<std::string> favourites;
+   bool testing = false;
+   std::string previous;
+   std::string notice;
+diff --git a/src/activities/settings/SettingsActivity.cpp b/src/activities/settings/SettingsActivity.cpp
+index 1a9e561d6..bc3660278 100644
+--- a/src/activities/settings/SettingsActivity.cpp
++++ b/src/activities/settings/SettingsActivity.cpp
+@@ -1609,6 +1609,19 @@ void SettingsActivity::toggleCurrentSetting() {
+         });
+         break;
+       }
++      case SettingAction::RestartDevice: {
++        auto confirm = std::make_unique<ConfirmationActivity>(renderer, mappedInput, tr(STR_RESTART_CONFIRM), "", true);
++        confirm->setOptionLabels(StrId::STR_CANCEL, StrId::STR_RESTART_DEVICE);
++        startActivityForResult(std::move(confirm), [this](const ActivityResult& result) {
++          if (!result.isCancelled) {
++            SETTINGS.saveToFile();
++            if (silentRestart()) return;
++          }
++          requestUpdate();
++        });
++        break;
++      }
++      case SettingAction::InkQuestVersion:
+       case SettingAction::InkQuestLog:
+         startActivityForResult(std::make_unique<InkQuestLogActivity>(renderer, mappedInput),
+                                [this](const ActivityResult&) { requestUpdate(); });
+@@ -1947,6 +1960,7 @@ std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
+     const auto slash = folder.rfind('/');
+     return folder == "/" || slash == std::string::npos ? folder : folder.substr(slash + 1);
+   }
++  if (setting.action == SettingAction::InkQuestVersion) return AppVersion::version();
+   if (setting.action == SettingAction::Plugins) return SETTINGS.pluginsEnabled ? tr(STR_ENABLED) : tr(STR_DISABLED);
+   if (settingShowsNavigationCaret(setting)) return ">";
+   if (setting.type == SettingType::TOGGLE && setting.valuePtr != nullptr) {
+diff --git a/src/activities/settings/SettingsActivity.h b/src/activities/settings/SettingsActivity.h
+index 3abf7429c..cde80e65a 100644
+--- a/src/activities/settings/SettingsActivity.h
++++ b/src/activities/settings/SettingsActivity.h
+@@ -46,6 +46,8 @@ enum class SettingAction {
+   ControlsTwoFingerSwipe,
+   ControlsEdgeGestures,
+   InkQuestLog,
++  InkQuestVersion,
++  RestartDevice,
+   ReleaseNotes,
+   About,
+   PrepareBooksCharging,
+diff --git a/src/activities/util/FootballActivity.cpp b/src/activities/util/FootballActivity.cpp
+index ba1afe8ff..1eb0aee3a 100644
+--- a/src/activities/util/FootballActivity.cpp
++++ b/src/activities/util/FootballActivity.cpp
+@@ -15,6 +15,8 @@
+ #include "activities/settings/FontDownloadActivity.h"
+ #include "components/InfoPage.h"
+ #include "components/TouchHeaderBackButton.h"
++#include "components/icons/listIcons.h"
++#include "components/icons/markIcons.h"
+ #include "components/UITheme.h"
+ #include "components/icons/beerIcon.h"
+ #include "components/icons/libraryIcons.h"
+@@ -281,6 +283,8 @@ void FootballActivity::openArticle(const int index) {
+   {
+     RenderLock lock(*this);
+     readMarks.add(readKey(article));
++    opened = {article.title, NEWS_NAME, readKey(article), article.published};
++    saved.load();
+     pager.open(std::move(text), InfoPage::contentRect(renderer).y);
+     view = View::Article;
+   }
+@@ -516,6 +520,15 @@ void FootballActivity::loop() {
+     }
+     return;
+   }
++  const Rect mark = TouchHeaderBackButton::trailingSlotRect(header, 1);
++  if (view == View::Article && mappedInput.wasTapInRect(mark.x, mark.y, mark.width, mark.height)) {
++    {
++      RenderLock lock(*this);
++      saved.toggle(opened, pager.content());
++    }
++    requestUpdate();
++    return;
++  }
+   const Rect action = TouchHeaderBackButton::trailingTouchRect(header);
+   if (view != View::Article && mappedInput.wasTapInRect(action.x, action.y, action.width, action.height)) {
+     if (view == View::News) {
+@@ -1347,7 +1360,10 @@ void FootballActivity::render(RenderLock&&) {
+     return;
+   }
+   if (view == View::Article) {
+-    TouchHeaderBackButton::drawCentered(renderer, header, NEWS_NAME);
++    TouchHeaderBackButton::drawCentered(renderer, header, NEWS_NAME, 2);
++    TouchHeaderBackButton::drawTrailingIcon(renderer, header,
++                                            saved.contains(opened.key) ? icon_bookmark_filled_32 : icon_bookmark_32,
++                                            TouchHeaderBackButton::TITLE_VERTICAL_OFFSET, 1);
+     panel.drawButton(header);
+     pager.draw();
+     panel.draw();
+diff --git a/src/activities/util/FootballActivity.h b/src/activities/util/FootballActivity.h
+index 9e89fd7c3..6d95296c9 100644
+--- a/src/activities/util/FootballActivity.h
++++ b/src/activities/util/FootballActivity.h
+@@ -9,6 +9,7 @@
+ #include "network/NewsFeed.h"
+ #include "network/TeamSchedule.h"
+ #include "util/ReadMarks.h"
++#include "util/SavedArticles.h"
+ 
+ // Everything about Eintracht Frankfurt: next match and all fixtures, the
+ // matchdays, table and scorers of the league, a page for every match, and the articles of sge4ever.de. Matches come from
+@@ -94,6 +95,8 @@ class FootballActivity final : public Activity {
+   TextPager pager;
+   ArticlePanel panel{renderer, pager};
+   ReadMarks readMarks;
++  SavedArticles saved;
++  SavedArticles::Entry opened;  // The article on screen
+   int topArticle = 0;
+   bool newsPending = false;
+   bool olderPending = false;
+diff --git a/src/activities/util/NewspaperActivity.cpp b/src/activities/util/NewspaperActivity.cpp
+index 93798c8df..a3d4f11fc 100644
+--- a/src/activities/util/NewspaperActivity.cpp
++++ b/src/activities/util/NewspaperActivity.cpp
+@@ -7,11 +7,14 @@
+ #include <cstdio>
+ 
+ #include "MappedInputManager.h"
++#include "SavedArticlesActivity.h"
+ #include "activities/settings/FontDownloadActivity.h"
+ #include "components/InfoPage.h"
+ #include "components/TouchHeaderBackButton.h"
+ #include "components/UITheme.h"
+ #include "components/icons/libraryIcons.h"
++#include "components/icons/listIcons.h"
++#include "components/icons/markIcons.h"
+ #include "fontIds.h"
+ #include "network/TeamSchedule.h"
+ #include "util/TextMarks.h"
+@@ -37,6 +40,7 @@ std::string shortTime(const int64_t localSeconds) {
+ void NewspaperActivity::onEnter() {
+   Activity::onEnter();
+   paper.load();
++  saved.load();
+   requestUpdate();
+ }
+ 
+@@ -90,6 +94,9 @@ void NewspaperActivity::pollNetwork() {
+     const Article* article = reading ? openedArticle() : nullptr;
+     articleLoading = false;
+     if (!article) return;
++    // Marked while only the excerpt was there: now the card gets the whole text.
++    const auto entry = savedEntry(*article);
++    if (article->complete && saved.contains(entry.key)) saved.add(entry, composeText(*article));
+     showText(*article, article->complete ? "" : excerptNote());
+     requestUpdate();
+     return;
+@@ -132,7 +139,11 @@ std::string NewspaperActivity::excerptNote() const {
+   return text;
+ }
+ 
+-void NewspaperActivity::showText(const Article& article, const std::string& note) {
++SavedArticles::Entry NewspaperActivity::savedEntry(const Article& article) {
++  return {article.title, article.source, article.link.empty() ? article.title : article.link, article.published};
++}
++
++std::string NewspaperActivity::composeText(const Article& article) {
+   std::string detail = article.source;
+   if (article.published != 0) {
+     char date[32];
+@@ -149,6 +160,11 @@ void NewspaperActivity::showText(const Article& article, const std::string& note
+   if (body.rfind(article.title + "\n", 0) == 0) body.erase(0, article.title.size() + 1);
+   std::string text = textmark::TITLE + article.title + "\n" + textmark::DETAIL + detail + "\n" + body;
+   if (text.back() != '\n') text += '\n';
++  return text;
++}
++
++void NewspaperActivity::showText(const Article& article, const std::string& note) {
++  std::string text = composeText(article);
+   if (!note.empty()) text += textmark::NOTE + note + "\n";
+   RenderLock lock(*this);
+   pager.open(std::move(text), InfoPage::contentRect(renderer).y);
+@@ -328,8 +344,25 @@ void NewspaperActivity::loop() {
+     }
+     return;
+   }
+-  const Rect action = reading ? TouchHeaderBackButton::trailingSlotRect(header, 1)
+-                              : TouchHeaderBackButton::trailingTouchRect(header);
++  const Rect mark = TouchHeaderBackButton::trailingSlotRect(header, 1);
++  if (mappedInput.wasTapInRect(mark.x, mark.y, mark.width, mark.height)) {
++    if (!reading) {
++      startActivityForResult(std::make_unique<SavedArticlesActivity>(renderer, mappedInput),
++                             [this](const ActivityResult&) {
++                               RenderLock lock(*this);
++                               saved.load();
++                               requestUpdate();
++                             });
++    } else if (const Article* article = openedArticle()) {
++      {
++        RenderLock lock(*this);
++        saved.toggle(savedEntry(*article), composeText(*article));
++      }
++      requestUpdate();
++    }
++    return;
++  }
++  const Rect action = TouchHeaderBackButton::trailingSlotRect(header, reading ? 2 : 0);
+   if (mappedInput.wasTapInRect(action.x, action.y, action.width, action.height)) {
+     if (!reading) {
+       refresh(true);
+@@ -458,10 +491,14 @@ void NewspaperActivity::render(RenderLock&&) {
+   renderer.clearScreen();
+   const Rect header = TouchHeaderBackButton::standardHeaderRect(renderer);
+   if (reading) {
+-    TouchHeaderBackButton::drawCentered(renderer, header, openedSource.c_str(), 2);
++    TouchHeaderBackButton::drawCentered(renderer, header, openedSource.c_str(), canReload() ? 3 : 2);
++    const Article* article = openedArticle();
++    const bool isSaved = article && saved.contains(savedEntry(*article).key);
++    TouchHeaderBackButton::drawTrailingIcon(renderer, header, isSaved ? icon_bookmark_filled_32 : icon_bookmark_32,
++                                            TouchHeaderBackButton::TITLE_VERTICAL_OFFSET, 1);
+     if (canReload()) {
+       TouchHeaderBackButton::drawTrailingIcon(renderer, header, icon_refresh_cw_32,
+-                                              TouchHeaderBackButton::TITLE_VERTICAL_OFFSET, 1);
++                                              TouchHeaderBackButton::TITLE_VERTICAL_OFFSET, 2);
+     }
+     panel.drawButton(header);
+     pager.draw();
+@@ -469,7 +506,9 @@ void NewspaperActivity::render(RenderLock&&) {
+     renderer.displayBuffer();
+     return;
+   }
+-  TouchHeaderBackButton::drawCentered(renderer, header, tr(STR_NEWSPAPER));
++  TouchHeaderBackButton::drawCentered(renderer, header, tr(STR_NEWSPAPER), 2);
++  TouchHeaderBackButton::drawTrailingIcon(renderer, header, icon_bookmark_32,
++                                          TouchHeaderBackButton::TITLE_VERTICAL_OFFSET, 1);
+   TouchHeaderBackButton::drawTrailingIcon(renderer, header, icon_refresh_cw_32);
+   for (int i = 0; i < tabCount(); ++i) {
+     const Rect rect = tabRect(i);
+diff --git a/src/activities/util/NewspaperActivity.h b/src/activities/util/NewspaperActivity.h
+index 1ab5985c2..684864632 100644
+--- a/src/activities/util/NewspaperActivity.h
++++ b/src/activities/util/NewspaperActivity.h
+@@ -7,6 +7,7 @@
+ #include "components/TextPager.h"
+ #include "components/themes/BaseTheme.h"
+ #include "network/Newspaper.h"
++#include "util/SavedArticles.h"
+ 
+ // The news of the day: a front page with the top headlines and a tab for each
+ // section. The last edition is on screen at once and refreshed when it is old.
+@@ -34,6 +35,9 @@ class NewspaperActivity final : public Activity {
+   bool canReload() const;
+   // Loads the page of the opened article, or says why not.
+   void loadPage(const Article& article);
++  // Title, source, time and text, without a remark on loading.
++  static std::string composeText(const Article& article);
++  static SavedArticles::Entry savedEntry(const Article& article);
+   // note is the line below the text, such as "loading"; it may be empty.
+   void showText(const Article& article, const std::string& note);
+   std::string excerptNote() const;
+@@ -55,6 +59,7 @@ class NewspaperActivity final : public Activity {
+   std::string statusText() const;
+ 
+   Newspaper paper;
++  SavedArticles saved;
+   TextPager pager;
+   ArticlePanel panel{renderer, pager};
+   int tab = 0;  // 0 is the front page
+diff --git a/src/activities/util/SavedArticlesActivity.cpp b/src/activities/util/SavedArticlesActivity.cpp
+new file mode 100644
+index 000000000..d3234b38c
+--- /dev/null
++++ b/src/activities/util/SavedArticlesActivity.cpp
+@@ -0,0 +1,181 @@
++#include "SavedArticlesActivity.h"
++
++#include <GfxRenderer.h>
++#include <I18n.h>
++
++#include <algorithm>
++#include <cstdio>
++
++#include "MappedInputManager.h"
++#include "activities/settings/FontDownloadActivity.h"
++#include "components/InfoPage.h"
++#include "components/TouchHeaderBackButton.h"
++#include "components/icons/listIcons.h"
++#include "components/icons/markIcons.h"
++#include "fontIds.h"
++
++namespace {
++constexpr int ROW_HEIGHT = 78;
++}
++
++void SavedArticlesActivity::onEnter() {
++  Activity::onEnter();
++  saved.load();
++  requestUpdate();
++}
++
++void SavedArticlesActivity::onExit() {
++  panel.close();
++  pager.close();
++  Activity::onExit();
++}
++
++int SavedArticlesActivity::rows() const {
++  return std::max(1, (InfoPage::contentRect(renderer).height - InfoPage::FOOTER_HEIGHT) / ROW_HEIGHT);
++}
++
++void SavedArticlesActivity::open(const int index) {
++  if (index < 0 || index >= static_cast<int>(saved.entries().size())) return;
++  {
++    RenderLock lock(*this);
++    opened = saved.entries()[static_cast<size_t>(index)];
++    pager.open(SavedArticles::read(opened.key), InfoPage::contentRect(renderer).y);
++    reading = true;
++  }
++  requestUpdate();
++}
++
++void SavedArticlesActivity::close() {
++  {
++    RenderLock lock(*this);
++    reading = false;
++    pager.clear();
++    const int count = static_cast<int>(saved.entries().size());
++    while (topRow > 0 && topRow >= count) topRow -= rows();
++    topRow = std::max(0, topRow);
++  }
++  requestUpdate();
++}
++
++void SavedArticlesActivity::scrollPage(const int direction) {
++  RenderLock lock(*this);
++  if (reading) {
++    if (direction > 0 ? pager.next() : pager.previous()) requestUpdate();
++    return;
++  }
++  const int target = topRow + direction * rows();
++  if (target < 0 || target >= static_cast<int>(saved.entries().size())) return;
++  topRow = target;
++  requestUpdate();
++}
++
++void SavedArticlesActivity::loop() {
++  const Rect header = TouchHeaderBackButton::standardHeaderRect(renderer);
++  if (reading) {
++    switch (panel.handleInput(mappedInput, header)) {
++      case ArticlePanel::Event::Handled:
++        requestUpdate();
++        return;
++      case ArticlePanel::Event::MoreFonts:
++        startActivityForResult(std::make_unique<FontDownloadActivity>(renderer, mappedInput),
++                               [this](const ActivityResult&) {
++                                 panel.fontsChanged();
++                                 requestUpdate();
++                               });
++        return;
++      case ArticlePanel::Event::None:
++        break;
++    }
++  }
++  if (TouchHeaderBackButton::wasTapped(mappedInput, header) ||
++      mappedInput.wasReleased(MappedInputManager::Button::Back)) {
++    if (reading) {
++      close();
++    } else {
++      finish();
++    }
++    return;
++  }
++  const Rect mark = TouchHeaderBackButton::trailingSlotRect(header, 1);
++  if (reading && mappedInput.wasTapInRect(mark.x, mark.y, mark.width, mark.height)) {
++    {
++      RenderLock lock(*this);
++      saved.toggle(opened, pager.content());
++    }
++    requestUpdate();
++    return;
++  }
++  int x = 0;
++  int y = 0;
++  const auto swipe = mappedInput.wasSwipe();
++  if (swipe == MappedInputManager::SwipeDir::Up || swipe == MappedInputManager::SwipeDir::Left) {
++    scrollPage(1);
++  } else if (swipe == MappedInputManager::SwipeDir::Down || swipe == MappedInputManager::SwipeDir::Right) {
++    scrollPage(-1);
++  } else if (mappedInput.wasScreenTapped(x, y)) {
++    const int top = InfoPage::contentRect(renderer).y;
++    if (y < top) return;
++    if (reading) {
++      scrollPage(x < renderer.getScreenWidth() / 3 ? -1 : 1);
++    } else if ((y - top) / ROW_HEIGHT < rows()) {
++      open(topRow + (y - top) / ROW_HEIGHT);
++    }
++  } else if (mappedInput.wasReleased(MappedInputManager::Button::Down) ||
++             mappedInput.wasReleased(MappedInputManager::Button::Right)) {
++    scrollPage(1);
++  } else if (mappedInput.wasReleased(MappedInputManager::Button::Up) ||
++             mappedInput.wasReleased(MappedInputManager::Button::Left)) {
++    scrollPage(-1);
++  }
++}
++
++void SavedArticlesActivity::render(RenderLock&&) {
++  renderer.clearScreen();
++  const Rect header = TouchHeaderBackButton::standardHeaderRect(renderer);
++  if (reading) {
++    TouchHeaderBackButton::drawCentered(renderer, header, opened.source.c_str(), 2);
++    TouchHeaderBackButton::drawTrailingIcon(renderer, header,
++                                            saved.contains(opened.key) ? icon_bookmark_filled_32 : icon_bookmark_32,
++                                            TouchHeaderBackButton::TITLE_VERTICAL_OFFSET, 1);
++    panel.drawButton(header);
++    pager.draw();
++    panel.draw();
++    renderer.displayBuffer();
++    return;
++  }
++  TouchHeaderBackButton::drawCentered(renderer, header, tr(STR_SAVED_ARTICLES));
++  const auto& list = saved.entries();
++  const int count = static_cast<int>(list.size());
++  if (count == 0) {
++    InfoPage::drawMessage(renderer, tr(STR_SAVED_ARTICLES_EMPTY));
++    renderer.displayBuffer();
++    return;
++  }
++  const Rect content = InfoPage::contentRect(renderer);
++  const int textH = renderer.getLineHeight(UI_10_FONT_ID);
++  const int smallH = renderer.getLineHeight(SMALL_FONT_ID);
++  const int last = std::min(topRow + rows(), count);
++  for (int i = topRow; i < last; ++i) {
++    const auto& entry = list[static_cast<size_t>(i)];
++    const int rowY = content.y + (i - topRow) * ROW_HEIGHT;
++    if (i > topRow) InfoPage::drawDottedRow(renderer, content.x, rowY, content.width);
++    const auto lines =
++        renderer.wrappedText(UI_10_FONT_ID, entry.title.c_str(), content.width, 2, EpdFontFamily::BOLD);
++    int y = rowY + (ROW_HEIGHT - static_cast<int>(lines.size()) * textH - smallH - 2) / 2;
++    for (const auto& line : lines) {
++      renderer.drawText(UI_10_FONT_ID, content.x, y, line.c_str(), true, EpdFontFamily::BOLD);
++      y += textH;
++    }
++    std::string detail = entry.source;
++    if (entry.published != 0) {
++      char date[32];
++      InfoPage::formatDate(entry.published, true, date, sizeof(date));
++      detail += std::string(" · ") + date;
++    }
++    renderer.drawText(SMALL_FONT_ID, content.x, y + 2, detail.c_str());
++  }
++  char range[32];
++  snprintf(range, sizeof(range), "%d–%d / %d", topRow + 1, last, count);
++  InfoPage::drawFooter(renderer, content, tr(STR_SAVED_ARTICLES_OFFLINE), range);
++  renderer.displayBuffer();
++}
+diff --git a/src/activities/util/SavedArticlesActivity.h b/src/activities/util/SavedArticlesActivity.h
+new file mode 100644
+index 000000000..b40d24e69
+--- /dev/null
++++ b/src/activities/util/SavedArticlesActivity.h
+@@ -0,0 +1,32 @@
++#pragma once
++
++#include "activities/Activity.h"
++#include "components/ArticlePanel.h"
++#include "components/TextPager.h"
++#include "components/themes/BaseTheme.h"
++#include "util/SavedArticles.h"
++
++// The articles marked with the bookmark, all of them readable without Wi-Fi.
++class SavedArticlesActivity final : public Activity {
++ public:
++  SavedArticlesActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
++      : Activity("SavedArticles", renderer, mappedInput), pager(renderer) {}
++
++  void onEnter() override;
++  void onExit() override;
++  void loop() override;
++  void render(RenderLock&&) override;
++
++ private:
++  int rows() const;
++  void open(int index);
++  void close();
++  void scrollPage(int direction);
++
++  SavedArticles saved;
++  TextPager pager;
++  ArticlePanel panel{renderer, pager};
++  int topRow = 0;
++  bool reading = false;
++  SavedArticles::Entry opened;  // Stays here when its mark is removed, so that it can be set again
++};
+diff --git a/src/activities/util/WikipediaActivity.cpp b/src/activities/util/WikipediaActivity.cpp
+index 084a391d1..d5a97ab79 100644
+--- a/src/activities/util/WikipediaActivity.cpp
++++ b/src/activities/util/WikipediaActivity.cpp
+@@ -17,7 +17,10 @@
+ #include "activities/settings/FontDownloadActivity.h"
+ #include "activities/network/WifiSelectionActivity.h"
+ #include "components/InfoPage.h"
++#include "SavedArticlesActivity.h"
+ #include "components/TouchHeaderBackButton.h"
++#include "components/icons/listIcons.h"
++#include "components/icons/markIcons.h"
+ #include "components/UITheme.h"
+ #include "components/icons/libraryIcons.h"
+ #include "components/icons/listIcons.h"
+@@ -228,6 +231,7 @@ std::string cleanArticle(const char* raw) {
+ void WikipediaActivity::onEnter() {
+   Activity::onEnter();
+   loadRecent();
++  saved.load();
+   if (ArticleStyle::shared().family.empty()) ArticleStyle::shared().load();
+   if (recent.empty()) {
+     askForTerm();
+@@ -407,6 +411,20 @@ void WikipediaActivity::loadArticle() {
+   requestUpdate();
+ }
+ 
++SavedArticles::Entry WikipediaActivity::openedEntry() const {
++  const auto& hit = hits[selected];
++  return {hit.title, "Wikipedia", "wikipedia:" + std::to_string(static_cast<long long>(hit.pageId)), 0};
++}
++
++void WikipediaActivity::openSaved() {
++  startActivityForResult(std::make_unique<SavedArticlesActivity>(renderer, mappedInput),
++                         [this](const ActivityResult&) {
++                           RenderLock lock(*this);
++                           saved.load();
++                           requestUpdate();
++                         });
++}
++
+ void WikipediaActivity::turnPage(const bool forward) {
+   RenderLock lock(*this);
+   if (forward ? pager.next() : pager.previous()) requestUpdate();
+@@ -485,6 +503,19 @@ void WikipediaActivity::loop() {
+       return;
+     }
+   }
++  const Rect mark = TouchHeaderBackButton::trailingSlotRect(headerRect(), 2);
++  if ((isArticle || state == State::Recent) && mappedInput.wasTapInRect(mark.x, mark.y, mark.width, mark.height)) {
++    if (!isArticle) {
++      openSaved();
++      return;
++    }
++    {
++      RenderLock lock(*this);
++      saved.toggle(openedEntry(), pager.content());
++    }
++    requestUpdate();
++    return;
++  }
+   const Rect search = isArticle || state == State::Recent ? TouchHeaderBackButton::trailingSlotRect(headerRect(), 1)
+                                 : TouchHeaderBackButton::trailingTouchRect(headerRect());
+   if (mappedInput.wasTapInRect(search.x, search.y, search.width, search.height)) {
+@@ -592,11 +623,16 @@ void WikipediaActivity::render(RenderLock&&) {
+   renderer.clearScreen();
+   const Rect header = headerRect();
+   TouchHeaderBackButton::drawCentered(renderer, header, state == State::Recent ? tr(STR_WIKI_RECENT) : "Wikipedia",
+-                                      state == State::Article || state == State::Recent ? 2 : 1);
++                                      state == State::Article || state == State::Recent ? 3 : 1);
+   TouchHeaderBackButton::drawTrailingIcon(renderer, header, canRetry() ? icon_refresh_cw_32 : icon_search_32,
+                                           TouchHeaderBackButton::TITLE_VERTICAL_OFFSET,
+                                           state == State::Article || state == State::Recent ? 1 : 0);
+-  if (state == State::Article || state == State::Recent) panel.drawButton(header);
++  if (state == State::Article || state == State::Recent) {
++    panel.drawButton(header);
++    const bool isSaved = state == State::Article && saved.contains(openedEntry().key);
++    TouchHeaderBackButton::drawTrailingIcon(renderer, header, isSaved ? icon_bookmark_filled_32 : icon_bookmark_32,
++                                            TouchHeaderBackButton::TITLE_VERTICAL_OFFSET, 2);
++  }
+ 
+   const int width = renderer.getScreenWidth() - 2 * SIDE_MARGIN;
+   switch (state) {
+diff --git a/src/activities/util/WikipediaActivity.h b/src/activities/util/WikipediaActivity.h
+index b4c7d87c0..fc5f6b993 100644
+--- a/src/activities/util/WikipediaActivity.h
++++ b/src/activities/util/WikipediaActivity.h
+@@ -11,9 +11,10 @@
+ #include "components/TextPager.h"
+ #include "components/TouchHeaderBackButton.h"
+ #include "util/ButtonNavigator.h"
++#include "util/SavedArticles.h"
+ 
+ // Looks an article up in Wikipedia and shows its text page by page. Wi-Fi is
+-// only on while something is loaded; nothing is written to the SD card.
++// only on while something is loaded; only what the user marks is kept on the card.
+ class WikipediaActivity final : public Activity {
+  public:
+   WikipediaActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
+@@ -71,6 +72,10 @@ class WikipediaActivity final : public Activity {
+   StrId messageId = StrId::STR_WIKI_FAILED;
+   State failed = State::Searching;  // The request that showed the message
+ 
++  SavedArticles saved;
++  SavedArticles::Entry openedEntry() const;
++  void openSaved();
++
+   TextPager pager;
+   ArticlePanel panel{renderer, pager};
+   ButtonNavigator buttonNavigator;
+diff --git a/src/components/CoverGridHomeUi.cpp b/src/components/CoverGridHomeUi.cpp
+index 67576003f..4b34df13d 100644
+--- a/src/components/CoverGridHomeUi.cpp
++++ b/src/components/CoverGridHomeUi.cpp
+@@ -44,6 +44,8 @@ void drawTabIcon(const GfxRenderer& renderer, const HomeTab tab, const int x, co
+       return drawLucideIcon(renderer, icon_news_32, x, y);
+     case HomeTab::Football:
+       return drawLucideIcon(renderer, icon_football_32, x, y);
++    case HomeTab::Networks:
++      return drawLucideIcon(renderer, icon_wifi_32, x, y);
+     case HomeTab::Settings:
+       return drawLucideIcon(renderer, icon_lyra_settings_32, x, y);
+   }
+diff --git a/src/components/CoverGridHomeUi.h b/src/components/CoverGridHomeUi.h
+index de8e77ffa..7ed29e237 100644
+--- a/src/components/CoverGridHomeUi.h
++++ b/src/components/CoverGridHomeUi.h
+@@ -13,11 +13,11 @@
+ #include "components/media/cover-grid.h"
+ 
+ // Actions shown in the bottom icon row of a grid-style Home screen.
+-enum class HomeTab : uint8_t { Files, Library, SavedItems, Plugins, ReadingStats, Transfer, Search, News, Football, Settings };
++enum class HomeTab : uint8_t { Files, Library, SavedItems, Plugins, ReadingStats, Transfer, Search, News, Football, Networks, Settings };
+ 
+-class CoverGridHomeUi : public UiAppHost<16, 1> {
++class CoverGridHomeUi : public UiAppHost<20, 1> {
+  public:
+-  using UiScreen = UiAppHost<16, 1>::Screen;
++  using UiScreen = UiAppHost<20, 1>::Screen;
+   static constexpr int THUMB_HEIGHT = 400;
+   static constexpr int GRID_COLUMNS = 3;
+   static constexpr int GRID_ROWS = 2;
+@@ -41,7 +41,7 @@ class CoverGridHomeUi : public UiAppHost<16, 1> {
+   bool takeThumbHeightsChanged();
+ 
+  protected:
+-  static constexpr int MAX_TABS = 8;
++  static constexpr int MAX_TABS = 10;
+   void addTab(HomeTab tab);
+   static void screenFn(UiScreen& screen, void* user);
+   static void onAction(const freeink::ui::ActionEvent& event, void* user);
+diff --git a/src/components/StatsHomeUi.cpp b/src/components/StatsHomeUi.cpp
+index 680b429ea..7223d5b1d 100644
+--- a/src/components/StatsHomeUi.cpp
++++ b/src/components/StatsHomeUi.cpp
+@@ -61,6 +61,7 @@ void StatsHomeUi::setData(const ReadingHomeData& value, const GlobalReadingStats
+   addTab(HomeTab::Search);
+   addTab(HomeTab::News);
+   addTab(HomeTab::Football);
++  addTab(HomeTab::Networks);
+   if (data.hasSavedItems) addTab(HomeTab::SavedItems);
+   if (plugins) addTab(HomeTab::Plugins);
+   addTab(HomeTab::Settings);
+diff --git a/src/components/TextPager.h b/src/components/TextPager.h
+index e574dd764..fdbdb692e 100644
+--- a/src/components/TextPager.h
++++ b/src/components/TextPager.h
+@@ -25,6 +25,7 @@ class TextPager {
+   bool next();
+   bool previous();
+   void draw() const;
++  const std::string& content() const { return text; }
+   // After a change of ArticleStyle: sets the shown page anew from its first word.
+   void restyle();
+   // Call when the changes are done: counts the pages again.
+diff --git a/src/components/icons/markIcons.h b/src/components/icons/markIcons.h
+new file mode 100644
+index 000000000..621e3acfa
+--- /dev/null
++++ b/src/components/icons/markIcons.h
+@@ -0,0 +1,39 @@
++#pragma once
++
++#include <Icon.h>
++#include <cstdint>
++
++// Favourites and saved articles; 0 bits are ink.
++inline constexpr uint8_t icon_star_32_bits[] = {
++    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE, 0x7F, 0xFF, 0xFF, 0xFC,
++    0x3F, 0xFF, 0xFF, 0xFC, 0x3F, 0xFF, 0xFF, 0xFC, 0x3F, 0xFF, 0xFF, 0xF8, 0x1F, 0xFF, 0xFF, 0xF8, 0x1F, 0xFF,
++    0xFF, 0xF1, 0x8F, 0xFF, 0xFF, 0xF1, 0x8F, 0xFF, 0xF8, 0x03, 0xC0, 0x1F, 0xE0, 0x03, 0xC0, 0x07, 0xE0, 0x07,
++    0xE0, 0x07, 0xF0, 0xFF, 0xFF, 0x0F, 0xF8, 0x7F, 0xFE, 0x1F, 0xFC, 0x3F, 0xFC, 0x3F, 0xFE, 0x0F, 0xF0, 0x7F,
++    0xFF, 0x8F, 0xF1, 0xFF, 0xFF, 0x8F, 0xF1, 0xFF, 0xFF, 0x8F, 0xF1, 0xFF, 0xFF, 0x9E, 0x79, 0xFF, 0xFF, 0x18,
++    0x18, 0xFF, 0xFF, 0x10, 0x08, 0xFF, 0xFF, 0x01, 0x80, 0xFF, 0xFF, 0x07, 0xE0, 0xFF, 0xFE, 0x0F, 0xF0, 0x7F,
++    0xFE, 0x3F, 0xFC, 0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF,
++};
++inline constexpr freeink::Icon icon_star_32 = {32, 32, 16, icon_star_32_bits};
++inline constexpr uint8_t icon_star_filled_32_bits[] = {
++    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE, 0x7F, 0xFF, 0xFF, 0xFC,
++    0x3F, 0xFF, 0xFF, 0xFC, 0x3F, 0xFF, 0xFF, 0xFC, 0x3F, 0xFF, 0xFF, 0xF8, 0x1F, 0xFF, 0xFF, 0xF8, 0x1F, 0xFF,
++    0xFF, 0xF0, 0x0F, 0xFF, 0xFF, 0xF0, 0x0F, 0xFF, 0xF8, 0x00, 0x00, 0x1F, 0xE0, 0x00, 0x00, 0x07, 0xE0, 0x00,
++    0x00, 0x07, 0xF0, 0x00, 0x00, 0x0F, 0xF8, 0x00, 0x00, 0x1F, 0xFC, 0x00, 0x00, 0x3F, 0xFE, 0x00, 0x00, 0x7F,
++    0xFF, 0x80, 0x01, 0xFF, 0xFF, 0x80, 0x01, 0xFF, 0xFF, 0x80, 0x01, 0xFF, 0xFF, 0x80, 0x01, 0xFF, 0xFF, 0x00,
++    0x00, 0xFF, 0xFF, 0x00, 0x00, 0xFF, 0xFF, 0x01, 0x80, 0xFF, 0xFF, 0x07, 0xE0, 0xFF, 0xFE, 0x0F, 0xF0, 0x7F,
++    0xFE, 0x3F, 0xFC, 0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF,
++};
++inline constexpr freeink::Icon icon_star_filled_32 = {32, 32, 16, icon_star_filled_32_bits};
++inline constexpr uint8_t icon_bookmark_filled_32_bits[] = {
++    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE, 0x00, 0x00, 0x7F, 0xFC, 0x00,
++    0x00, 0x3F, 0xFC, 0x00, 0x00, 0x3F, 0xF8, 0x00, 0x00, 0x1F, 0xF8, 0x00, 0x00, 0x1F, 0xF8, 0x00, 0x00, 0x1F,
++    0xF8, 0x00, 0x00, 0x1F, 0xF8, 0x00, 0x00, 0x1F, 0xF8, 0x00, 0x00, 0x1F, 0xF8, 0x00, 0x00, 0x1F, 0xF8, 0x00,
++    0x00, 0x1F, 0xF8, 0x00, 0x00, 0x1F, 0xF8, 0x00, 0x00, 0x1F, 0xF8, 0x00, 0x00, 0x1F, 0xF8, 0x00, 0x00, 0x1F,
++    0xF8, 0x00, 0x00, 0x1F, 0xF8, 0x00, 0x00, 0x1F, 0xF8, 0x00, 0x00, 0x1F, 0xF8, 0x00, 0x00, 0x1F, 0xF8, 0x00,
++    0x00, 0x1F, 0xF8, 0x00, 0x00, 0x1F, 0xF8, 0x00, 0x00, 0x1F, 0xF8, 0x01, 0x80, 0x1F, 0xF8, 0x03, 0xC0, 0x1F,
++    0xFC, 0x0F, 0xF0, 0x3F, 0xFC, 0x3F, 0xFC, 0x3F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
++    0xFF, 0xFF,
++};
++inline constexpr freeink::Icon icon_bookmark_filled_32 = {32, 32, 16, icon_bookmark_filled_32_bits};
+diff --git a/src/main.cpp b/src/main.cpp
+index e092fc7c3..b4ac7100d 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -1293,7 +1293,8 @@ bool connectForSleepSync() {
+   // Try one saved network, preferring the last-used credentials. No foreground
+   // Wi-Fi screen, new credentials or SDK-managed network selection at bedtime.
+   auto credential = WIFI_STORE.findCredential(WIFI_STORE.getLastConnectedSsid());
+-  if (!credential) credential = WIFI_STORE.getCredentialAt(0);
++  // Never another one than the active: a hotspot costs the phone its battery.
++  if (!credential && WIFI_STORE.getCredentialCount() == 1) credential = WIFI_STORE.getCredentialAt(0);
+   if (!credential) {
+     LOG_INF("SLP", "Sleep sync Wi-Fi join skipped: no saved network");
+     return false;
+diff --git a/src/network/HomeWeather.cpp b/src/network/HomeWeather.cpp
+index 948f58516..31aa44396 100644
+--- a/src/network/HomeWeather.cpp
++++ b/src/network/HomeWeather.cpp
+@@ -7,6 +7,7 @@
+ #include <Logging.h>
+ #include <TrustedTime.h>
+ 
++#include <algorithm>
+ #include <cmath>
+ #include <cstdio>
+ 
+@@ -17,8 +18,9 @@ namespace {
+ constexpr char PATH[] = "/.crosspoint/home_weather.json";
+ constexpr size_t MAX_FILE_BYTES = 8192;
+ constexpr size_t MAX_RESPONSE_BYTES = 16384;  // Cities list all their postal codes
+-constexpr int64_t REFRESH_SECONDS = 60 * 60;
++constexpr int64_t REFRESH_SECONDS = 2 * 60 * 60;
+ constexpr int64_t RETRY_SECONDS = 30 * 60;
++constexpr int MAX_BACKOFF = 3;  // Doubles the wait up to four hours
+ constexpr int64_t OLD_SECONDS = 3 * 60 * 60;
+ constexpr int64_t EXPIRED_SECONDS = 24 * 60 * 60;
+ constexpr int64_t CLOCK_SYNC_SECONDS = 7 * 24 * 60 * 60;
+@@ -89,6 +91,7 @@ void HomeWeather::load() {
+     outlook.firstDay = doc["day0"] | static_cast<int64_t>(0);
+   }
+   lastAttempt = doc["tried"] | static_cast<int64_t>(0);
++  failures = doc["failed"] | 0;
+   lastClockSync = doc["clock"] | static_cast<int64_t>(0);
+ }
+ 
+@@ -126,6 +129,7 @@ bool HomeWeather::save() const {
+   }
+   doc["tried"] = lastAttempt;
+   doc["clock"] = lastClockSync;
++  doc["failed"] = failures;
+   String out;
+   serializeJson(doc, out);
+   Storage.mkdir("/.crosspoint");
+@@ -168,7 +172,7 @@ bool HomeWeather::start(const bool requestedByUser) {
+       clockAttempted = true;
+     } else if (now == 0 ? lastAttempt != 0 || current.observedAt != 0
+                  : (outlook.firstHour != 0 && now >= current.observedAt && now - current.observedAt < REFRESH_SECONDS) ||
+-                       (now >= lastAttempt && now - lastAttempt < RETRY_SECONDS)) {
++                       (now >= lastAttempt && now - lastAttempt < (RETRY_SECONDS << std::min(failures, MAX_BACKOFF)))) {
+       return false;
+     }
+ #ifndef SIMULATOR
+@@ -218,6 +222,11 @@ void HomeWeather::stop() {
+   step = Step::Idle;
+ }
+ 
++void HomeWeather::networkChanged() {
++  failures = 0;
++  lastAttempt = 0;
++}
++
+ int64_t HomeWeather::localNow() const {
+   const int64_t now = trustedtime::wallNow();
+   return (now != 0 ? now : current.observedAt) + (static_cast<int64_t>(SETTINGS.clockUtcOffsetQ) - 48) * 15 * 60;
+@@ -226,6 +235,7 @@ int64_t HomeWeather::localNow() const {
+ void HomeWeather::finish(const Problem problem) {
+   stop();
+   lastProblem = problem;
++  failures = problem == Problem::None ? 0 : std::min(failures + 1, MAX_BACKOFF);
+   lastAttempt = trustedtime::wallNow();
+   if (lastAttempt == 0) lastAttempt = 1;
+   save();
+diff --git a/src/network/HomeWeather.h b/src/network/HomeWeather.h
+index 02e44a59e..4c1ae6480 100644
+--- a/src/network/HomeWeather.h
++++ b/src/network/HomeWeather.h
+@@ -73,12 +73,14 @@ class HomeWeather {
+   Problem problem() const { return lastProblem; }
+   bool busy() const { return step != Step::Idle; }
+ 
+-  // Starts a refresh. Automatic refreshes wait an hour after a reading, half
+-  // an hour after a failure, and skip a nearly empty battery.
++  // Starts a refresh. Automatic refreshes wait two hours after a reading,
++  // longer and longer after failures, and skip a nearly empty battery.
+   bool start(bool requestedByUser);
+   // Call from the activity loop. Joining Wi-Fi is asynchronous; the two short
+   // requests block only while no finger is on the screen.
+   Event poll(bool inputIdle);
++  // Another Wi-Fi is active: earlier failures do not count any more.
++  void networkChanged();
+   // Ends a running refresh and releases a connection that start() opened.
+   void stop();
+ 
+@@ -100,6 +102,7 @@ class HomeWeather {
+   Forecast outlook;
+   int64_t lastAttempt = 0;
+   int64_t lastClockSync = 0;
++  int failures = 0;  // In a row
+   Step step = Step::Idle;
+   Problem lastProblem = Problem::None;
+   QuietWifi wifi;
+diff --git a/src/network/Newspaper.cpp b/src/network/Newspaper.cpp
+index e22d479bd..5ee678aa4 100644
+--- a/src/network/Newspaper.cpp
++++ b/src/network/Newspaper.cpp
+@@ -249,10 +249,11 @@ void Newspaper::markRead(const int section, const int article) {
+   auto& entry = list[section].articles[article];
+   if (entry.read) return;
+   entry.read = true;
+-  save();
++  unsaved = true;
+ }
+ 
+ void Newspaper::stop() {
++  if (unsaved) save();
+   wifi.stop();
+   loadingEdition = false;
+   wantedLink.clear();
+@@ -344,7 +345,8 @@ void Newspaper::compose() {
+   save();
+ }
+ 
+-void Newspaper::save() const {
++void Newspaper::save() {
++  unsaved = false;
+   JsonDocument doc;
+   doc["at"] = fetched;
+   doc["sources"] = editionHash;
+diff --git a/src/network/Newspaper.h b/src/network/Newspaper.h
+index 2c21eeb39..8f95b8476 100644
+--- a/src/network/Newspaper.h
++++ b/src/network/Newspaper.h
+@@ -73,7 +73,7 @@ class Newspaper {
+   void readSources();
+   void fetchSource(Source& source);
+   void compose();
+-  void save() const;
++  void save();
+   bool isHidden(const std::string& title) const;
+ 
+   std::vector<Source> sources;
+@@ -83,6 +83,7 @@ class Newspaper {
+   std::vector<Section> list;
+   int64_t fetched = 0;
+   std::string missingSources;
++  bool unsaved = false;  // Only marks: written with the next text or at the end
+   bool loadingEdition = false;
+   int nextSource = 0;
+   std::string wantedLink;
+diff --git a/src/network/QuietWifi.cpp b/src/network/QuietWifi.cpp
+index f420593e9..191c65505 100644
+--- a/src/network/QuietWifi.cpp
++++ b/src/network/QuietWifi.cpp
+@@ -8,6 +8,7 @@
+ 
+ namespace {
+ constexpr uint32_t JOIN_TIMEOUT_MS = 12000;
++constexpr uint32_t ABSENT_TIMEOUT_MS = 6000;  // When a search has not found the network
+ }
+ 
+ QuietWifi::State QuietWifi::start() {
+@@ -32,7 +33,8 @@ QuietWifi::State QuietWifi::start() {
+ QuietWifi::State QuietWifi::poll() {
+   if (state != State::Joining && state != State::Ready) return state;
+   if (hasActiveStationWifiConnection()) return state = State::Ready;
+-  if (state == State::Ready || millis() - joinStarted >= JOIN_TIMEOUT_MS) {
++  const uint32_t limit = WiFi.status() == WL_NO_SSID_AVAIL ? ABSENT_TIMEOUT_MS : JOIN_TIMEOUT_MS;
++  if (state == State::Ready || millis() - joinStarted >= limit) {
+     LOG_INF("WIFI", "Background join failed");
+     stop();
+     state = State::Failed;
+diff --git a/src/network/WifiScan.cpp b/src/network/WifiScan.cpp
+new file mode 100644
+index 000000000..982cf5158
+--- /dev/null
++++ b/src/network/WifiScan.cpp
+@@ -0,0 +1,70 @@
++#include "WifiScan.h"
++
++#include <Logging.h>
++#include <WiFi.h>
++
++#include <algorithm>
++
++namespace {
++constexpr uint32_t TIMEOUT_MS = 15000;
++constexpr uint32_t RETRY_DELAY_MS = 500;
++constexpr uint8_t RETRIES = 2;  // The radio may refuse right after it was switched on
++}  // namespace
++
++bool WifiScan::start() {
++  if (active) return true;
++  if (WiFi.getMode() != WIFI_MODE_NULL) return false;
++  WiFi.persistent(false);
++  if (!WiFi.mode(WIFI_STA)) {
++    LOG_ERR("WIFI", "Cannot enable Wi-Fi for a scan");
++    WiFi.mode(WIFI_OFF);
++    return false;
++  }
++  active = true;
++  complete = false;
++  names.clear();
++  retriesLeft = RETRIES;
++  requestedAt = millis();
++  retryPending = WiFi.scanNetworks(true) != WIFI_SCAN_RUNNING;
++  return true;
++}
++
++bool WifiScan::poll() {
++  if (!active) return false;
++  const uint32_t waited = millis() - requestedAt;
++  if (retryPending) {
++    if (waited < RETRY_DELAY_MS) return false;
++    if (retriesLeft == 0) {
++      stop();
++      return true;
++    }
++    --retriesLeft;
++    requestedAt = millis();
++    retryPending = WiFi.scanNetworks(true) != WIFI_SCAN_RUNNING;
++    return false;
++  }
++  const int count = WiFi.scanComplete();
++  if (count == WIFI_SCAN_RUNNING && waited < TIMEOUT_MS) return false;
++  if (count == WIFI_SCAN_FAILED && retriesLeft > 0) {
++    retryPending = true;
++    return false;
++  }
++  if (count >= 0) {
++    for (int i = 0; i < count; ++i) names.emplace_back(WiFi.SSID(i).c_str());
++    complete = true;
++  }
++  LOG_INF("WIFI", "Scan ended: %d", count);
++  stop();
++  return true;
++}
++
++void WifiScan::stop() {
++  if (!active) return;
++  active = false;
++  WiFi.scanDelete();
++  WiFi.mode(WIFI_OFF);
++}
++
++bool WifiScan::contains(const std::string& name) const {
++  return std::find(names.begin(), names.end(), name) != names.end();
++}
+diff --git a/src/network/WifiScan.h b/src/network/WifiScan.h
+new file mode 100644
+index 000000000..9bc9af01a
+--- /dev/null
++++ b/src/network/WifiScan.h
+@@ -0,0 +1,29 @@
++#pragma once
++
++#include <cstdint>
++#include <string>
++#include <vector>
++
++// Looks once which networks are on the air. It only listens: nothing is joined,
++// so a phone does not notice. The radio is off again afterwards.
++class WifiScan {
++ public:
++  ~WifiScan() { stop(); }
++  // False when the radio is in use.
++  bool start();
++  bool running() const { return active; }
++  // Call from the activity loop while running. True when the search has ended.
++  bool poll();
++  void stop();
++  // There is a result; without one contains() says nothing.
++  bool hasResult() const { return complete; }
++  bool contains(const std::string& name) const;
++
++ private:
++  bool active = false;
++  bool complete = false;
++  bool retryPending = false;
++  uint8_t retriesLeft = 0;
++  uint32_t requestedAt = 0;
++  std::vector<std::string> names;
++};
+diff --git a/src/util/SavedArticles.cpp b/src/util/SavedArticles.cpp
+new file mode 100644
+index 000000000..c7f6bea86
+--- /dev/null
++++ b/src/util/SavedArticles.cpp
+@@ -0,0 +1,100 @@
++#include "SavedArticles.h"
++
++#include <ArduinoJson.h>
++#include <HalStorage.h>
++#include <Logging.h>
++
++#include <algorithm>
++#include <cstdio>
++
++namespace {
++constexpr char DIRECTORY[] = "/.crosspoint/merkliste";
++constexpr char LIST_PATH[] = "/.crosspoint/merkliste/liste.json";
++constexpr size_t MAX_LIST_BYTES = 128 * 1024;
++constexpr size_t MAX_TEXT_BYTES = 1024 * 1024;
++
++std::string pathOf(const std::string& key) {
++  uint64_t hash = 14695981039346656037ULL;
++  for (const char c : key) hash = (hash ^ static_cast<unsigned char>(c)) * 1099511628211ULL;
++  char path[64];
++  snprintf(path, sizeof(path), "%s/%08lx%08lx.txt", DIRECTORY, static_cast<unsigned long>(hash >> 32),
++           static_cast<unsigned long>(hash & 0xFFFFFFFFU));
++  return path;
++}
++}  // namespace
++
++void SavedArticles::load() {
++  list.clear();
++  std::string raw;
++  JsonDocument doc;
++  if (!Storage.exists(LIST_PATH)) return;
++  if (!Storage.readFileToString("SAVED", LIST_PATH, MAX_LIST_BYTES, raw) || deserializeJson(doc, raw)) {
++    LOG_ERR("SAVED", "Cannot read %s", LIST_PATH);
++    return;
++  }
++  for (const JsonObjectConst item : doc.as<JsonArrayConst>()) {
++    if (list.size() >= MAX_ARTICLES) break;
++    list.push_back({item["t"] | "", item["s"] | "", item["k"] | "", item["p"] | static_cast<int64_t>(0)});
++  }
++}
++
++bool SavedArticles::save() const {
++  JsonDocument doc;
++  doc.to<JsonArray>();
++  for (const auto& entry : list) {
++    const auto item = doc.add<JsonObject>();
++    item["t"] = entry.title;
++    item["s"] = entry.source;
++    item["k"] = entry.key;
++    item["p"] = entry.published;
++  }
++  String out;
++  serializeJson(doc, out);
++  const bool saved = Storage.writeFile(LIST_PATH, out);
++  if (!saved) LOG_ERR("SAVED", "Cannot write %s", LIST_PATH);
++  return saved;
++}
++
++bool SavedArticles::contains(const std::string& key) const {
++  return std::any_of(list.begin(), list.end(), [&](const Entry& entry) { return entry.key == key; });
++}
++
++bool SavedArticles::add(const Entry& entry, const std::string& text) {
++  if (entry.key.empty() || text.empty()) return false;
++  const auto known = std::find_if(list.begin(), list.end(), [&](const Entry& item) { return item.key == entry.key; });
++  if (known == list.end() && list.size() >= MAX_ARTICLES) return false;
++  Storage.mkdir("/.crosspoint");
++  Storage.mkdir(DIRECTORY);
++  // The text first: the list must not name an article that is not there.
++  if (!Storage.writeFile(pathOf(entry.key).c_str(), text.c_str())) {
++    LOG_ERR("SAVED", "Cannot write the article");
++    return false;
++  }
++  if (known != list.end()) return true;
++  list.insert(list.begin(), entry);
++  if (save()) return true;
++  list.erase(list.begin());
++  return false;
++}
++
++bool SavedArticles::toggle(const Entry& entry, const std::string& text) {
++  if (!contains(entry.key)) return add(entry, text);
++  remove(entry.key);
++  return true;
++}
++
++void SavedArticles::remove(const std::string& key) {
++  list.erase(std::remove_if(list.begin(), list.end(), [&](const Entry& entry) { return entry.key == key; }),
++             list.end());
++  if (save()) Storage.remove(pathOf(key).c_str());
++}
++
++std::string SavedArticles::read(const std::string& key) {
++  std::string text;
++  const std::string path = pathOf(key);
++  if (!Storage.exists(path.c_str()) || !Storage.readFileToString("SAVED", path.c_str(), MAX_TEXT_BYTES, text)) {
++    LOG_ERR("SAVED", "Cannot read the article");
++    text.clear();
++  }
++  return text;
++}
+diff --git a/src/util/SavedArticles.h b/src/util/SavedArticles.h
+new file mode 100644
+index 000000000..f700f0dc5
+--- /dev/null
++++ b/src/util/SavedArticles.h
+@@ -0,0 +1,35 @@
++#pragma once
++
++#include <cstdint>
++#include <string>
++#include <vector>
++
++// Articles kept on the SD card for reading without a connection: one list for
++// the newspaper, the Eintracht news and Wikipedia. Newest first.
++class SavedArticles {
++ public:
++  static constexpr size_t MAX_ARTICLES = 200;
++
++  struct Entry {
++    std::string title;
++    std::string source;
++    std::string key;         // Link, or whatever else names the article
++    int64_t published = 0;  // Local seconds
++  };
++
++  void load();
++  const std::vector<Entry>& entries() const { return list; }
++  bool contains(const std::string& key) const;
++  // text is what TextPager shows. Replaces an older copy of the same article.
++  // False when the list is full or the card cannot be written.
++  bool add(const Entry& entry, const std::string& text);
++  void remove(const std::string& key);
++  // For the bookmark in the header of an article.
++  bool toggle(const Entry& entry, const std::string& text);
++  static std::string read(const std::string& key);
++
++ private:
++  bool save() const;
++
++  std::vector<Entry> list;
++};
+-- 
+2.43.0
+

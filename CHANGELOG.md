@@ -2,6 +2,16 @@
 
 Was InkQuest gegenüber CrossInk ändert, die neueste Version zuerst. Dieselbe Liste steht auf dem Reader unter **Einstellungen → System → InkQuest-Log**.
 
+## 2.1.0.27 (02.01.2027)
+
+- Merkliste: Lesezeichen im Artikel antippen, später ohne WLAN lesen (Zeitung, Eintracht, Wikipedia)
+- Einstellungen → System: oben stehen jetzt Version, Update-Suche und Neustart
+- WLAN-Symbol auf der Startseite: Netze als Favoriten, mit Anzeige, ob sie in Reichweite sind
+- Akku: Standby nach 5 statt 10 Minuten, falls nicht selbst eingestellt
+- Akku: Wetter alle 2 Stunden statt stündlich, nach Fehlversuchen seltener
+- Akku: WLAN gibt früher auf, wenn das Netz nicht da ist
+- Auch beim Einschlafen wird nie ein anderes als das aktive Netz benutzt
+
 ## 2.1.0.26 (02.01.2027)
 
 - Neu: dieses Log, auf dem Reader und im Projekt auf GitHub
