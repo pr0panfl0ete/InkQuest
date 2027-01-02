@@ -1,6 +1,6 @@
-From 45d6048b1f94e83339e86934f5e434d180b12cf5 Mon Sep 17 00:00:00 2001
+From ae45e91dba008596864950f46840a9bf96463aea Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Sat, 2 Jan 2027 19:01:32 +0100
+Date: Sat, 2 Jan 2027 19:14:00 +0100
 Subject: [PATCH] Laden geht im Hintergrund weiter, Netz in der oberen Leiste
 
 ---
@@ -1967,7 +1967,7 @@ index b73723f17..91f4a1d6d 100644
  void ask(OptionPopup& popup, Page page, int64_t fetchedAt, std::function<void()> onYes);
  }  // namespace RefreshQuestion
 diff --git a/src/components/TopBar.cpp b/src/components/TopBar.cpp
-index 7739ee839..34427bf76 100644
+index 7739ee839..989605852 100644
 --- a/src/components/TopBar.cpp
 +++ b/src/components/TopBar.cpp
 @@ -14,11 +14,16 @@
@@ -1993,15 +1993,15 @@ index 7739ee839..34427bf76 100644
  }
 +
 +// Two arrows join the symbol of the network while there is a connection.
-+struct Network {
++struct NetworkMark {
 +  NetworkState::Kind kind = NetworkState::Kind::None;
 +  bool live = false;
-+  bool operator==(const Network& other) const { return kind == other.kind && live == other.live; }
++  bool operator==(const NetworkMark& other) const { return kind == other.kind && live == other.live; }
 +};
-+Network paintedNetwork;
-+Network reportedNetwork;
++NetworkMark paintedNetwork;
++NetworkMark reportedNetwork;
 +
-+Network currentNetwork() { return {NetworkState::current(), hasActiveStationWifiConnection()}; }
++NetworkMark currentNetwork() { return {NetworkState::current(), hasActiveStationWifiConnection()}; }
 +
 +// Returns the right edge.
 +int drawNetwork(const GfxRenderer& renderer, int x, const int top, const int lineH) {
@@ -2021,7 +2021,7 @@ index 7739ee839..34427bf76 100644
  
  namespace TopBar {
 +bool networkChanged() {
-+  const Network now = currentNetwork();
++  const NetworkMark now = currentNetwork();
 +  if (now == paintedNetwork || now == reportedNetwork) return false;
 +  reportedNetwork = now;
 +  return true;
