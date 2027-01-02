@@ -2,6 +2,13 @@
 
 Was InkQuest gegenüber CrossInk ändert, die neueste Version zuerst. Dieselbe Liste steht auf dem Reader unter **Einstellungen → System → InkQuest-Log**.
 
+## 2.1.0.29 (02.01.2027)
+
+- Eintracht: Spielberichte von hessenschau, SGE4EVER.de, Sportschau und Sky Sport, als eigener Reiter beim Spiel
+- Eintracht: Schnellzugriff auf den Bericht über das Blattsymbol im Spielplan
+- Der Bericht zum letzten Spiel wird beim Aktualisieren von selbst geholt und bleibt auf der Karte
+- Eintracht-News: hessenschau ist als zweite Quelle dabei, mit ganzen Artikeln
+
 ## 2.1.0.28 (02.01.2027)
 
 - Zeitung: Rubriken Deutschland, Welt, Sport und Finanzen aus offenen Quellen; eine unveränderte alte Quellenliste wird ersetzt

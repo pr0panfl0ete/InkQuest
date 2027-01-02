@@ -1,0 +1,1341 @@
+From be48be7c1c817819aa9cc6dff458fd840c6068d6 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 2 Jan 2027 16:46:03 +0100
+Subject: [PATCH] Eintracht: Spielberichte und News der hessenschau
+
+---
+ lib/I18n/translations/english.yaml       |   6 +-
+ lib/I18n/translations/german.yaml        |   4 +
+ src/InkQuestLog.h                        |   7 +-
+ src/activities/util/FootballActivity.cpp | 296 +++++++++++++++++--
+ src/activities/util/FootballActivity.h   |  30 +-
+ src/activities/util/MorningActivity.cpp  |  14 +-
+ src/activities/util/MorningActivity.h    |   2 +
+ src/network/MatchReports.cpp             | 350 +++++++++++++++++++++++
+ src/network/MatchReports.h               |  62 ++++
+ src/network/NewsFeed.cpp                 |  72 ++++-
+ src/network/NewsFeed.h                   |  18 +-
+ src/network/TeamSchedule.cpp             |  14 +
+ src/network/TeamSchedule.h               |   3 +
+ 13 files changed, 835 insertions(+), 43 deletions(-)
+ create mode 100644 src/network/MatchReports.cpp
+ create mode 100644 src/network/MatchReports.h
+
+diff --git a/lib/I18n/translations/english.yaml b/lib/I18n/translations/english.yaml
+index 1d8aedaa8..4df8ad908 100644
+--- a/lib/I18n/translations/english.yaml
++++ b/lib/I18n/translations/english.yaml
+@@ -581,6 +581,10 @@ STR_YEAR_NO_BOOKS: "No book finished yet"
+ STR_YEAR_NO_CLOCK: "The clock has to be set for this"
+ STR_SAVED_ARTICLES_SEARCH: "Search saved articles"
+ STR_SAVED_ARTICLES_NONE: "Nothing found"
++STR_TEAM_FACTS: "Facts"
++STR_TEAM_REPORT_SEARCHING: "Looking for reports …"
++STR_TEAM_REPORT_NONE: "No report found"
++STR_TEAM_REPORT_SOURCE: "Source:"
+ STR_INKQUEST_LOG: "InkQuest log"
+ STR_WIKI_CLEAR: "Clear history"
+ STR_WIKI_RECENT: "History"
+@@ -620,7 +624,7 @@ STR_TEAM_LAST_MEETINGS: "Last %d Meetings"
+ STR_TEAM_WINS: "Wins"
+ STR_TEAM_DRAWS: "Draws"
+ STR_TEAM_NO_MEETINGS: "No earlier meetings"
+-STR_TEAM_REPORT: "Match"
++STR_TEAM_REPORT: "Report"
+ STR_TEAM_PREVIEW: "Preview"
+ STR_TEAM_DUEL: "Head to Head"
+ STR_TEAM_ROUND: "Matchday"
+diff --git a/lib/I18n/translations/german.yaml b/lib/I18n/translations/german.yaml
+index d6a1c3b47..933bb3a86 100644
+--- a/lib/I18n/translations/german.yaml
++++ b/lib/I18n/translations/german.yaml
+@@ -479,6 +479,10 @@ STR_YEAR_NO_BOOKS: "Noch kein Buch beendet"
+ STR_YEAR_NO_CLOCK: "Dafür muss die Uhr gestellt sein"
+ STR_SAVED_ARTICLES_SEARCH: "Merkliste durchsuchen"
+ STR_SAVED_ARTICLES_NONE: "Nichts gefunden"
++STR_TEAM_FACTS: "Spieldaten"
++STR_TEAM_REPORT_SEARCHING: "Suche Spielberichte …"
++STR_TEAM_REPORT_NONE: "Kein Spielbericht gefunden"
++STR_TEAM_REPORT_SOURCE: "Quelle:"
+ STR_INKQUEST_LOG: "InkQuest-Log"
+ STR_WIKI_CLEAR: "Verlauf löschen"
+ STR_WIKI_RECENT: "Verlauf"
+diff --git a/src/InkQuestLog.h b/src/InkQuestLog.h
+index 733cfbc55..51e599f21 100644
+--- a/src/InkQuestLog.h
++++ b/src/InkQuestLog.h
+@@ -1,7 +1,12 @@
+ #pragma once
+ 
+ // Created from CHANGELOG.md of the InkQuest repository.
+-inline constexpr char INKQUEST_LOG[] = R"LOG(== 2.1.0.28 (02.01.2027) ==
++inline constexpr char INKQUEST_LOG[] = R"LOG(== 2.1.0.29 (02.01.2027) ==
++• Eintracht: Spielberichte von hessenschau, SGE4EVER.de, Sportschau und Sky Sport, als eigener Reiter beim Spiel
++• Eintracht: Schnellzugriff auf den Bericht über das Blattsymbol im Spielplan
++• Der Bericht zum letzten Spiel wird beim Aktualisieren von selbst geholt und bleibt auf der Karte
++• Eintracht-News: hessenschau ist als zweite Quelle dabei, mit ganzen Artikeln
++== 2.1.0.28 (02.01.2027) ==
+ • Zeitung: Rubriken Deutschland, Welt, Sport und Finanzen aus offenen Quellen; eine unveränderte alte Quellenliste wird ersetzt
+ • Zeitung: ein Schloss zeigt, was nur als Anriss lesbar ist; jede neue Seite wird beim Laden einmal geprüft
+ • Zeitung: Rubrik Wissen mit dem Artikel des Tages der Wikipedia
+diff --git a/src/activities/util/FootballActivity.cpp b/src/activities/util/FootballActivity.cpp
+index acb85152d..640dd9d9e 100644
+--- a/src/activities/util/FootballActivity.cpp
++++ b/src/activities/util/FootballActivity.cpp
+@@ -18,6 +18,7 @@
+ #include "components/icons/listIcons.h"
+ #include "components/icons/markIcons.h"
+ #include "components/UITheme.h"
++#include "components/UiAppHelpers.h"
+ #include "components/icons/beerIcon.h"
+ #include "components/icons/libraryIcons.h"
+ #include "fontIds.h"
+@@ -25,7 +26,7 @@
+ 
+ namespace {
+ constexpr const char* TEAM_NAME = TeamSchedule::TEAM_NAME;
+-constexpr char NEWS_NAME[] = "SGE4EVER.de";
++constexpr char NEWS_NAMES[] = "SGE4EVER.de, hessenschau";
+ constexpr int TABS = 5;
+ constexpr int NEWS_ROW_HEIGHT = 78;
+ // Own pictures for the next match: the user puts them on the SD card. There may
+@@ -58,6 +59,8 @@ constexpr int SCORER_ROW_HEIGHT = 36;
+ constexpr int TABS_HEIGHT = 40;
+ constexpr int GOAL_ROW_HEIGHT = 28;
+ constexpr int COMPARISON_HEIGHT = 40;
++constexpr int SOURCES_HEIGHT = 38;
++constexpr size_t ENOUGH_REPORTS = 4;
+ constexpr uint32_t NOTICE_MS = 1500;
+ constexpr int BAR_HEIGHT = 5;
+ constexpr int FORM_CELL = 12;
+@@ -124,6 +127,7 @@ void FootballActivity::onEnter() {
+ void FootballActivity::onExit() {
+   schedule.stop();
+   news.stop();
++  reports.stop();
+   panel.close();
+   pager.close();
+   Activity::onExit();
+@@ -143,11 +147,123 @@ void FootballActivity::openMatch(const int index) {
+     openedMatch = previous;
+     return;
+   }
+-  showsDuel = false;
++  matchTab = MatchTab::Facts;
+   matchPending = true;
+   show(View::Match);
+ }
+ 
++// A match still to be played has no report.
++int FootballActivity::matchTabs() const {
++  const Match* match = shownMatch();
++  return match && match->finished ? 3 : 2;
++}
++
++bool FootballActivity::offersReport(const Match& match) {
++  return match.finished && (MatchReports::isSaved(match.id) || MatchReports::isWorthSearching(match));
++}
++
++// Beside the score in the list of matches.
++Rect FootballActivity::reportIconRect(const int row) const {
++  const Rect list = listRect();
++  return Rect{list.x + list.width - 126, list.y + row * ROW_HEIGHT, 48, ROW_HEIGHT};
++}
++
++bool FootballActivity::isReading() const {
++  return view == View::Article || (view == View::Match && matchTab == MatchTab::Report && !shownReports.empty());
++}
++
++void FootballActivity::showMatchTab(const MatchTab next) {
++  if (next == matchTab) return;
++  {
++    RenderLock lock(*this);
++    if (matchTab == MatchTab::Report) {
++      panel.close();
++      pager.clear();
++      shownReports.clear();
++    }
++    matchTab = next;
++  }
++  if (next == MatchTab::Report) openReports(false);
++  requestUpdate();
++}
++
++void FootballActivity::openReports(const bool requestedByUser) {
++  const Match* match = shownMatch();
++  if (!match) return;
++  auto saved = MatchReports::load(match->id);
++  {
++    RenderLock lock(*this);
++    shownReports = std::move(saved);
++    shownReport = 0;
++  }
++  if (!shownReports.empty()) showReport(0);
++  const bool known = std::find(searched.begin(), searched.end(), match->id) != searched.end();
++  if (requestedByUser || (!known && shownReports.size() < ENOUGH_REPORTS && MatchReports::isWorthSearching(*match))) {
++    reportMatch = *match;
++    reportPending = true;
++  }
++}
++
++Rect FootballActivity::reportSourceRect(const size_t index) const {
++  const Rect content = InfoPage::contentRect(renderer);
++  const Rect tab = tabRect(0, 1);
++  const int count = std::max<int>(1, static_cast<int>(shownReports.size()));
++  const int left = content.width * static_cast<int>(index) / count;
++  return Rect{content.x + left, tab.y + tab.height + 1, content.width * static_cast<int>(index + 1) / count - left,
++              SOURCES_HEIGHT};
++}
++
++Rect FootballActivity::reportRect() const {
++  const Rect content = InfoPage::contentRect(renderer);
++  const Rect sources = reportSourceRect(0);
++  const int top = sources.y + sources.height + InfoPage::SECTION_GAP / 2;
++  return Rect{content.x, top, content.width, content.y + content.height - top};
++}
++
++void FootballActivity::showReport(const size_t index) {
++  const Match* match = shownMatch();
++  if (!match || index >= shownReports.size()) return;
++  const auto& report = shownReports[index];
++  char score[16];
++  snprintf(score, sizeof(score), " %d:%d", match->goalsHome, match->goalsAway);
++  const std::string result =
++      schedule.clubNameOf(*match, true) + " – " + schedule.clubNameOf(*match, false) + score;
++  std::string text = textmark::TITLE + (report.title.empty() ? result : report.title) + "\n";
++  if (!report.title.empty()) text += textmark::DETAIL + result + "\n";
++  text += report.text;
++  if (text.back() != '\n') text += '\n';
++  text += textmark::NOTE + std::string(tr(STR_TEAM_REPORT_SOURCE)) + " " + report.source + "\n";
++  RenderLock lock(*this);
++  shownReport = index;
++  pager.open(std::move(text), reportRect().y);
++}
++
++void FootballActivity::drawReports() const {
++  if (shownReports.empty()) {
++    const bool searching = reportPending || reports.busy();
++    InfoPage::drawMessage(renderer, searching                                            ? tr(STR_TEAM_REPORT_SEARCHING)
++                                    : reports.problem() != MatchReports::Problem::None ? tr(STR_WEATHER_NO_CONNECTION)
++                                                                                         : tr(STR_TEAM_REPORT_NONE));
++    return;
++  }
++  const int smallH = renderer.getLineHeight(SMALL_FONT_ID);
++  for (size_t i = 0; i < shownReports.size(); ++i) {
++    const Rect rect = reportSourceRect(i);
++    std::string name = shownReports[i].source;
++    if (name.size() > 3 && name.compare(name.size() - 3, 3, ".de") == 0) name.erase(name.size() - 3);
++    InfoPage::drawCentered(renderer, SMALL_FONT_ID, rect.x, rect.width, rect.y + (rect.height - smallH) / 2,
++                           name.c_str(), i == shownReport);
++    if (i == shownReport && shownReports.size() > 1) {
++      const int width = renderer.getTextWidth(SMALL_FONT_ID, name.c_str(), EpdFontFamily::BOLD);
++      renderer.fillRect(rect.x + (rect.width - width) / 2, rect.y + rect.height - 7, width, 2);
++    }
++  }
++  const Rect first = reportSourceRect(0);
++  const Rect content = InfoPage::contentRect(renderer);
++  InfoPage::drawDottedRow(renderer, content.x, first.y + first.height, content.width);
++  pager.draw();
++}
++
+ const Match* FootballActivity::shownMatch() const {
+   const auto& matches = schedule.matches();
+   if (matchOrigin != View::Round) {
+@@ -217,11 +333,11 @@ Rect FootballActivity::newsRow(const int position) const {
+ }
+ 
+ void FootballActivity::scrollPage(const int direction) {
+-  if (view == View::Match) {
++  if (view == View::Match && !isReading()) {
+     openMatchBy(direction);
+     return;
+   }
+-  if (view == View::Article) {
++  if (isReading()) {
+     RenderLock lock(*this);
+     if (direction > 0 ? pager.next() : pager.previous()) requestUpdate();
+     return;
+@@ -262,9 +378,34 @@ void FootballActivity::openMatchBy(const int direction) {
+     return;
+   }
+   matchPending = true;
++  if (matchTab == MatchTab::Report) {
++    {
++      RenderLock lock(*this);
++      pager.clear();
++      shownReports.clear();
++      if (!shownMatch()->finished) matchTab = MatchTab::Facts;
++    }
++    if (matchTab == MatchTab::Report) openReports(false);
++  }
+   requestUpdate();
+ }
+ 
++std::string FootballActivity::composeArticle(const NewsFeed::Article& article) const {
++  char date[32];
++  char time[12];
++  formatDate(article.published, true, date, sizeof(date));
++  formatTime(article.published, time, sizeof(time));
++  std::string text = textmark::TITLE + article.title + "\n" + textmark::DETAIL + date + " · " + time;
++  if (!article.author.empty()) text += " · " + article.author;
++  text += "\n" + article.text;
++  if (text.back() != '\n') text += '\n';
++  if (NewsFeed::isExcerpt(article)) {
++    text += textmark::NOTE + std::string(news.busy() ? tr(STR_NEWS_LOADING_ARTICLE) : tr(STR_NEWS_NOT_LOADED)) + "\n";
++  }
++  text += textmark::NOTE + std::string(tr(STR_TEAM_REPORT_SOURCE)) + " " + NewsFeed::sourceOf(article) + "\n";
++  return text;
++}
++
+ void FootballActivity::openArticle(const int index) {
+   const auto& articles = news.articles();
+   if (index == static_cast<int>(articles.size()) && news.canLoadOlder()) {
+@@ -273,17 +414,12 @@ void FootballActivity::openArticle(const int index) {
+   }
+   if (index < 0 || index >= static_cast<int>(articles.size())) return;
+   const auto& article = articles[index];
+-  char date[32];
+-  char time[12];
+-  formatDate(article.published, true, date, sizeof(date));
+-  formatTime(article.published, time, sizeof(time));
+-  std::string text = textmark::TITLE + article.title + "\n" + textmark::DETAIL + date + " · " + time;
+-  if (!article.author.empty()) text += " · " + article.author;
+-  text += "\n" + article.text + textmark::NOTE + tr(STR_NEWS_SOURCE) + "\n";
++  std::string text = composeArticle(article);
+   {
+     RenderLock lock(*this);
+     readMarks.add(readKey(article));
+-    opened = {article.title, NEWS_NAME, readKey(article), article.published};
++    opened = {article.title, NewsFeed::sourceOf(article), readKey(article), article.published};
++    openedExcerpt = NewsFeed::isExcerpt(article);
+     saved.load();
+     pager.open(std::move(text), InfoPage::contentRect(renderer).y);
+     view = View::Article;
+@@ -369,6 +505,15 @@ void FootballActivity::pollNetwork() {
+       if (view == View::Scorers && schedule.scorers().empty()) schedule.countScorers();
+       showNext();
+     }
++    // The report of the last match is ready before anyone asks for it.
++    if (const Match* last = schedule.lastPlayed()) {
++      const bool fresh = TeamSchedule::localNow() - last->start < 4 * 86400;
++      if (fresh && MatchReports::load(last->id).size() < ENOUGH_REPORTS &&
++          std::find(searched.begin(), searched.end(), last->id) == searched.end()) {
++        reportMatch = *last;
++        reportPending = true;
++      }
++    }
+     finished();
+     return;
+   }
+@@ -383,6 +528,37 @@ void FootballActivity::pollNetwork() {
+     requestUpdate();
+     return;
+   }
++  if (reports.busy()) {
++    const int32_t id = reports.matchId();
++    if (!reports.poll()) return;
++    const Match* match = view == View::Match ? shownMatch() : nullptr;
++    if (match && match->id == id && matchTab == MatchTab::Report) {
++      auto found = MatchReports::load(id);
++      if (found.size() > shownReports.size()) {
++        const bool first = shownReports.empty();
++        {
++          RenderLock lock(*this);
++          const std::string reading = first ? "" : shownReports[shownReport].link;
++          shownReports = std::move(found);
++          for (size_t i = 0; i < shownReports.size(); ++i) {
++            if (shownReports[i].link == reading) shownReport = i;  // What is being read stays open
++          }
++        }
++        if (first) showReport(0);
++      }
++      requestUpdate();
++    } else if (view == View::Fixtures) {
++      requestUpdate();
++    }
++    return;
++  }
++  if (reportPending) {
++    reportPending = false;
++    searched.push_back(reportMatch.id);
++    reports.start(reportMatch, schedule.clubNameOf(reportMatch, true), schedule.clubNameOf(reportMatch, false));
++    if (view == View::Match && matchTab == MatchTab::Report && shownReports.empty()) requestUpdate();
++    return;
++  }
+   if (matchPending) {
+     matchPending = false;
+     const Match* match = view == View::Match ? shownMatch() : nullptr;
+@@ -413,8 +589,24 @@ void FootballActivity::pollNetwork() {
+   if (news.busy() && news.poll()) {
+     {
+       RenderLock lock(*this);
++      const bool following = newsListed;
+       news.finishLoading();
+-      topArticle = olderPending ? std::clamp(topArticle, 0, std::max(0, newsCount() - newsRows())) : 0;
++      newsListed = news.busy();
++      if (!following) {
++        topArticle = olderPending ? std::clamp(topArticle, 0, std::max(0, newsCount() - newsRows())) : 0;
++      }
++      if (following) {
++        // One more text has arrived: only the opened article can show it.
++        if (view == View::Article) {
++          for (const auto& article : news.articles()) {
++            if (readKey(article) != opened.key || NewsFeed::isExcerpt(article) || !openedExcerpt) continue;
++            openedExcerpt = false;
++            pager.open(composeArticle(article), InfoPage::contentRect(renderer).y);
++            requestUpdate();
++          }
++        }
++        return;
++      }
+     }
+     finished();
+   }
+@@ -422,12 +614,26 @@ void FootballActivity::pollNetwork() {
+ 
+ void FootballActivity::handleTap(const int x, const int y) {
+   if (view == View::Match) {
+-    const Rect tab = tabRect(0, 2);
+-    if (y < tab.y || y >= tab.y + tab.height) return;
+-    const bool duel = x >= tab.x + tab.width;
+-    if (duel == showsDuel) return;
+-    showsDuel = duel;
+-    requestUpdate();
++    const int count = matchTabs();
++    const Rect tab = tabRect(0, count);
++    if (y >= tab.y && y < tab.y + tab.height) {
++      const int index = std::clamp((x - tab.x) / tab.width, 0, count - 1);
++      showMatchTab(index == 0 ? MatchTab::Facts : index == count - 1 ? MatchTab::Duel : MatchTab::Report);
++      return;
++    }
++    if (!isReading()) return;
++    const Rect body = reportRect();
++    if (y >= body.y) {
++      scrollPage(x < renderer.getScreenWidth() / 3 ? -1 : 1);
++      return;
++    }
++    for (size_t i = 0; i < shownReports.size(); ++i) {
++      const Rect source = reportSourceRect(i);
++      if (x < source.x || x >= source.x + source.width || i == shownReport) continue;
++      showReport(i);
++      requestUpdate();
++      return;
++    }
+     return;
+   }
+   if (view == View::Article) {
+@@ -473,7 +679,13 @@ void FootballActivity::handleTap(const int x, const int y) {
+   const Rect list = listRect();
+   const int row = (y - list.y) / ROW_HEIGHT;
+   if (y >= list.y && row < visibleRows()) {
+-    openMatch(topRow + row);
++    const auto& matches = schedule.matches();
++    const int index = topRow + row;
++    const Rect icon = reportIconRect(row);
++    const bool report = index < static_cast<int>(matches.size()) && x >= icon.x && x < icon.x + icon.width &&
++                        offersReport(matches[static_cast<size_t>(index)]);
++    openMatch(index);
++    if (report) showMatchTab(MatchTab::Report);
+   } else if (y >= body.y && y < body.y + InfoPage::HEADLINE_HEIGHT) {
+     openMatch(static_cast<int>(schedule.nextIndex()));
+   } else if (y > body.y + InfoPage::HEADLINE_HEIGHT && y < list.y) {
+@@ -497,7 +709,7 @@ void FootballActivity::loop() {
+   if (!mappedInput.wasScreenTouchDown(x, y)) pollNetwork();
+ 
+   const Rect header = TouchHeaderBackButton::standardHeaderRect(renderer);
+-  if (view == View::Article) {
++  if (isReading()) {
+     switch (panel.handleInput(mappedInput, header)) {
+       case ArticlePanel::Event::Handled:
+         requestUpdate();
+@@ -516,6 +728,7 @@ void FootballActivity::loop() {
+   if (TouchHeaderBackButton::wasTapped(mappedInput, header) ||
+       mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+     if (view == View::Match) {
++      showMatchTab(MatchTab::Facts);  // Closes a report
+       show(matchOrigin);
+     } else if (view == View::Article) {
+       RenderLock lock(*this);
+@@ -535,10 +748,17 @@ void FootballActivity::loop() {
+     requestUpdate();
+     return;
+   }
+-  const Rect action = TouchHeaderBackButton::trailingTouchRect(header);
++  const Rect action = view == View::Match && matchTab == MatchTab::Report
++                          ? TouchHeaderBackButton::trailingSlotRect(header, isReading() ? 1 : 0)
++                          : TouchHeaderBackButton::trailingTouchRect(header);
+   if (view != View::Article && mappedInput.wasTapInRect(action.x, action.y, action.width, action.height)) {
+     if (view == View::News) {
+       loadNews(false);
++    } else if (view == View::Match && matchTab == MatchTab::Report) {
++      if (!reports.busy() && !reportPending) {
++        openReports(true);
++        showNotice(tr(STR_TEAM_REPORT_SEARCHING), NOTICE_MS);
++      }
+     } else {
+       refresh(true);
+     }
+@@ -648,7 +868,12 @@ void FootballActivity::drawList(const Rect& rect) const {
+     }
+     renderer.drawText(SMALL_FONT_ID, rect.x, top + (ROW_HEIGHT - smallH) / 2, text, true, style);
+ 
+-    const int nameW = scoreRight - 66 - nameX;
++    const bool report = offersReport(match);
++    if (report) {
++      const Rect icon = reportIconRect(i);
++      drawLucideIcon(renderer, icon_file_text_24, icon.x + 12, icon.y + (icon.height - 24) / 2);
++    }
++    const int nameW = scoreRight - (report ? 92 : 66) - nameX;
+     renderer.drawText(UI_10_FONT_ID, nameX, textY,
+                       renderer.truncatedText(UI_10_FONT_ID, match.opponent.c_str(), nameW, style).c_str(), true, style);
+     const char* weekday = I18N.get(InfoPage::weekdayLabel(match.start));
+@@ -708,7 +933,7 @@ void FootballActivity::drawNews(const Rect& body) const {
+     formatDate(article.published, true, date, sizeof(date));
+     formatTime(article.published, time, sizeof(time));
+     std::string detail = std::string(date) + " · " + time;
+-    if (!article.author.empty()) detail += " · " + article.author;
++    detail += std::string(" · ") + NewsFeed::sourceOf(article);
+     renderer.drawText(SMALL_FONT_ID, row.x, y + 2,
+                       renderer.truncatedText(SMALL_FONT_ID, detail.c_str(), row.width).c_str());
+     if (read) InfoPage::greyOut(renderer, Rect{row.x, row.y + 1, row.width, row.height - 2});
+@@ -721,7 +946,7 @@ void FootballActivity::drawNews(const Rect& body) const {
+              static_cast<int>(articles.size()));
+     status = range;
+   }
+-  InfoPage::drawFooter(renderer, body, NEWS_NAME, status);
++  InfoPage::drawFooter(renderer, body, NEWS_NAMES, status);
+ }
+ 
+ // Latest results as letters in cells of equal width, the newest on the right.
+@@ -1354,11 +1579,22 @@ void FootballActivity::render(RenderLock&&) {
+   const auto& matches = schedule.matches();
+   if (const Match* match = view == View::Match ? shownMatch() : nullptr) {
+     TouchHeaderBackButton::drawCentered(renderer, header, matchTitle(*match).c_str());
+-    TouchHeaderBackButton::drawTrailingIcon(renderer, header, icon_refresh_cw_32);
+-    const char* labels[] = {match->goalsHome >= 0 ? tr(STR_TEAM_REPORT) : tr(STR_TEAM_PREVIEW), tr(STR_TEAM_DUEL)};
+-    drawTabRow(labels, 2, showsDuel ? 1 : 0);
+-    if (showsDuel) {
++    const bool reading = isReading();
++    TouchHeaderBackButton::drawTrailingIcon(renderer, header, icon_refresh_cw_32,
++                                            TouchHeaderBackButton::TITLE_VERTICAL_OFFSET, reading ? 1 : 0);
++    const char* facts = match->goalsHome >= 0 ? tr(STR_TEAM_FACTS) : tr(STR_TEAM_PREVIEW);
++    const char* labels[] = {facts, match->finished ? tr(STR_TEAM_REPORT) : tr(STR_TEAM_DUEL), tr(STR_TEAM_DUEL)};
++    const int count = matchTabs();
++    drawTabRow(labels, count, matchTab == MatchTab::Facts ? 0 : matchTab == MatchTab::Duel ? count - 1 : 1);
++    if (matchTab == MatchTab::Duel) {
+       drawDuel(*match, bodyRect());
++    } else if (matchTab == MatchTab::Report) {
++      drawReports();
++      if (reading) {
++        panel.drawButton(header);
++        panel.draw();
++      }
++      if (!notice.empty()) InfoPage::drawNotice(renderer, notice.c_str());
+     } else {
+       drawMatch(*match, bodyRect());
+     }
+@@ -1366,7 +1602,7 @@ void FootballActivity::render(RenderLock&&) {
+     return;
+   }
+   if (view == View::Article) {
+-    TouchHeaderBackButton::drawCentered(renderer, header, NEWS_NAME, 2);
++    TouchHeaderBackButton::drawCentered(renderer, header, opened.source.c_str(), 2);
+     TouchHeaderBackButton::drawTrailingIcon(renderer, header,
+                                             saved.contains(opened.key) ? icon_bookmark_filled_32 : icon_bookmark_32,
+                                             TouchHeaderBackButton::TITLE_VERTICAL_OFFSET, 1);
+diff --git a/src/activities/util/FootballActivity.h b/src/activities/util/FootballActivity.h
+index 6d95296c9..03eccd811 100644
+--- a/src/activities/util/FootballActivity.h
++++ b/src/activities/util/FootballActivity.h
+@@ -6,13 +6,15 @@
+ #include "components/themes/BaseTheme.h"
+ #include "components/ArticlePanel.h"
+ #include "components/TextPager.h"
++#include "network/MatchReports.h"
+ #include "network/NewsFeed.h"
+ #include "network/TeamSchedule.h"
+ #include "util/ReadMarks.h"
+ #include "util/SavedArticles.h"
+ 
+ // Everything about Eintracht Frankfurt: next match and all fixtures, the
+-// matchdays, table and scorers of the league, a page for every match, and the articles of sge4ever.de. Matches come from
++// matchdays, table and scorers of the league, a page for every match with the
++// reports about it, and the news of sge4ever.de and hessenschau. Matches come from
+ // the saved reading at once and are refreshed when it is old; news are loaded
+ // when their tab is opened.
+ class FootballActivity final : public Activity {
+@@ -24,18 +26,32 @@ class FootballActivity final : public Activity {
+   void onExit() override;
+   void loop() override;
+   void render(RenderLock&&) override;
+-  bool preventAutoSleep() override { return schedule.busy() || news.busy(); }
++  bool preventAutoSleep() override { return schedule.busy() || news.busy() || reports.busy(); }
+ 
+  private:
+   enum class View : uint8_t { Fixtures, Round, Table, Scorers, News, Match, Article };  // The first five are tabs
+ 
++  enum class MatchTab : uint8_t { Facts, Report, Duel };
++
+   void refresh(bool requestedByUser);
+   void show(View next);
+   // index counts the fixtures or, from the matchday page, the games of that matchday.
+   void openMatch(int index);
+   const TeamSchedule::Match* shownMatch() const;
+   void openMatchBy(int direction);
++  int matchTabs() const;
++  void showMatchTab(MatchTab next);
++  // Shows what is saved and looks for more while the sites still list the match.
++  void openReports(bool requestedByUser);
++  void showReport(size_t index);
++  Rect reportSourceRect(size_t index) const;
++  Rect reportRect() const;
++  bool isReading() const;
++  void drawReports() const;
++  static bool offersReport(const TeamSchedule::Match& match);
++  Rect reportIconRect(int row) const;
+   void openRound(int matchday);
++  std::string composeArticle(const NewsFeed::Article& article) const;
+   void openArticle(int index);
+   void loadNews(bool older);
+   void pollNetwork();
+@@ -88,7 +104,13 @@ class FootballActivity final : public Activity {
+   bool refreshPending = false;  // Asked for while something else was loading
+   bool matchPending = false;
+   bool scorersPending = false;
+-  bool showsDuel = false;  // Second tab of the match page
++  MatchTab matchTab = MatchTab::Facts;
++  MatchReports reports;
++  std::vector<MatchReports::Report> shownReports;  // Of the opened match
++  size_t shownReport = 0;
++  bool reportPending = false;
++  TeamSchedule::Match reportMatch;  // To look for when the radio is free
++  std::vector<int32_t> searched;    // Since this page was opened
+   int topScorer = 0;
+   int shownPending = 0;
+   NewsFeed news;
+@@ -99,6 +121,8 @@ class FootballActivity final : public Activity {
+   SavedArticles::Entry opened;  // The article on screen
+   int topArticle = 0;
+   bool newsPending = false;
++  bool newsListed = false;     // The list is there, whole texts are still coming
++  bool openedExcerpt = false;  // The article on screen waits for its text
+   bool olderPending = false;
+   bool checkPending = true;
+   bool announce = false;  // The user started the running refresh
+diff --git a/src/activities/util/MorningActivity.cpp b/src/activities/util/MorningActivity.cpp
+index d68ccbd07..37e456d4d 100644
+--- a/src/activities/util/MorningActivity.cpp
++++ b/src/activities/util/MorningActivity.cpp
+@@ -28,6 +28,7 @@ void MorningActivity::onEnter() {
+ void MorningActivity::onExit() {
+   weather.stop();
+   schedule.stop();
++  reports.stop();
+   news.stop();
+   paper.stop();  // Writes what has arrived
+   wifi.stop();
+@@ -106,14 +107,25 @@ void MorningActivity::pollStep() {
+       if (weather.poll(true) == HomeWeather::Event::Repaint) finishStep(weather.problem() == HomeWeather::Problem::None);
+       return;
+     case Step::Matches:
++      if (reports.busy()) {
++        if (reports.poll()) finishStep(true);
++        return;
++      }
+       if (!schedule.poll()) return;
+       schedule.finishRefresh();
++      // The report of the last match belongs to the edition.
++      if (const auto* last = schedule.lastPlayed()) {
++        if (MatchReports::isWorthSearching(*last) && MatchReports::load(last->id).size() < 2 &&
++            reports.start(*last, schedule.clubNameOf(*last, true), schedule.clubNameOf(*last, false))) {
++          return;
++        }
++      }
+       finishStep(schedule.problem() == TeamSchedule::Problem::None);
+       return;
+     case Step::ClubNews:
+       if (!news.poll()) return;
+       news.finishLoading();
+-      finishStep(news.problem() == NewsFeed::Problem::None);
++      if (!news.busy()) finishStep(news.problem() == NewsFeed::Problem::None);
+       return;
+     case Step::Paper: {
+       const auto event = paper.poll();
+diff --git a/src/activities/util/MorningActivity.h b/src/activities/util/MorningActivity.h
+index 92ddcc3c0..6e3fdeb40 100644
+--- a/src/activities/util/MorningActivity.h
++++ b/src/activities/util/MorningActivity.h
+@@ -6,6 +6,7 @@
+ #include "activities/Activity.h"
+ #include "components/themes/BaseTheme.h"
+ #include "network/HomeWeather.h"
++#include "network/MatchReports.h"
+ #include "network/NewsFeed.h"
+ #include "network/Newspaper.h"
+ #include "network/QuietWifi.h"
+@@ -39,6 +40,7 @@ class MorningActivity final : public Activity {
+   HomeWeather& weather;
+   TeamSchedule schedule;
+   NewsFeed news;
++  MatchReports reports;
+   Newspaper paper;
+   QuietWifi wifi;
+   Step step = Step::Joining;
+diff --git a/src/network/MatchReports.cpp b/src/network/MatchReports.cpp
+new file mode 100644
+index 000000000..162c11ef0
+--- /dev/null
++++ b/src/network/MatchReports.cpp
+@@ -0,0 +1,350 @@
++#include "MatchReports.h"
++
++#include <ArduinoJson.h>
++#include <HalStorage.h>
++#include <Logging.h>
++
++#include <algorithm>
++#include <iterator>
++
++#include "ArticleReader.h"
++#include "FeedReader.h"
++#include "PageRequest.h"
++#include "util/TextSearch.h"
++
++namespace {
++constexpr char DIRECTORY[] = "/.crosspoint/spielberichte";
++constexpr size_t MAX_FILE_BYTES = 512 * 1024;
++constexpr size_t MAX_REPORTS = 6;
++constexpr int64_t HOUR = 3600;
++constexpr int64_t LISTED_SECONDS = 35 * 24 * HOUR;
++constexpr char HESSENSCHAU_FEED[] = "https://www.hessenschau.de/sport/fussball/eintracht-frankfurt/index.rss";
++constexpr char CLUB_FEED[] = "https://www.sge4ever.de/feed/";
++constexpr char SPORTSCHAU[] = "https://www.sportschau.de";
++constexpr char SKY[] = "https://sport.sky.de";
++
++// Words that a site may use for a club in an address. The others follow from the name.
++struct ClubWords {
++  int32_t teamId;
++  const char* words[4];
++};
++constexpr ClubWords CLUB_WORDS[] = {{6, {"leverkusen", "bayer"}},
++                                    {7, {"dortmund", "bvb"}},
++                                    {9, {"schalke", "s04"}},
++                                    {16, {"stuttgart", "vfb"}},
++                                    {40, {"bayern", "muenchen", "fcb"}},
++                                    {65, {"koeln", "effzeh"}},
++                                    {80, {"union"}},
++                                    {81, {"mainz"}},
++                                    {87, {"gladbach", "moenchengladbach", "mgladbach"}},
++                                    {91, {"frankfurt", "sge"}},
++                                    {100, {"hamburg", "hsv", "hamburger"}},
++                                    {112, {"freiburg"}},
++                                    {134, {"bremen", "werder"}},
++                                    {1635, {"leipzig", "rbl"}}};
++
++// Lower case, without umlauts, words separated by single spaces.
++std::string plain(const std::string& text) {
++  std::string out;
++  const std::string small = TextSearch::lower(text);
++  for (size_t i = 0; i < small.size(); ++i) {
++    const auto c = static_cast<unsigned char>(small[i]);
++    if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
++      out += small[i];
++    } else if (c == 0xC3 && i + 1 < small.size()) {
++      const auto next = static_cast<unsigned char>(small[++i]);
++      out += next == 0xA4 ? "ae" : next == 0xB6 ? "oe" : next == 0xBC ? "ue" : next == 0x9F ? "ss" : "";
++    } else if (!out.empty() && out.back() != ' ') {
++      out += ' ';
++    }
++  }
++  return out;
++}
++
++std::vector<std::string> wordsOf(const int32_t teamId, const std::string& name) {
++  const auto known =
++      std::find_if(std::begin(CLUB_WORDS), std::end(CLUB_WORDS), [&](const ClubWords& club) { return club.teamId == teamId; });
++  std::vector<std::string> words;
++  if (known != std::end(CLUB_WORDS)) {
++    for (const char* word : known->words) {
++      if (word) words.emplace_back(word);
++    }
++    return words;
++  }
++  // "1. FC Saarbrücken": what is long enough and not part of many names.
++  static constexpr const char* COMMON[] = {"borussia", "eintracht", "sport", "verein", "fussball", "club", "spvgg",
++                                           "fortuna",  "preussen",  "alemannia", "viktoria", "arminia"};
++  const std::string text = plain(name) + " ";
++  for (size_t at = 0; at < text.size();) {
++    const size_t end = text.find(' ', at);
++    const std::string word = text.substr(at, end - at);
++    at = end + 1;
++    const bool common = std::any_of(std::begin(COMMON), std::end(COMMON), [&](const char* entry) { return word == entry; });
++    if (word.size() >= 4 && !common) words.push_back(word);
++  }
++  return words;
++}
++
++// Whole words: "bayer" is not "bayern".
++bool mentions(const std::string& plainText, const std::vector<std::string>& words) {
++  const std::string text = " " + plainText + " ";
++  return std::any_of(words.begin(), words.end(),
++                     [&](const std::string& word) { return text.find(" " + word + " ") != std::string::npos; });
++}
++
++// Voices, marks and tickers appear at the same time as the report.
++bool isOtherKind(const std::string& plainText) {
++  static constexpr const char* WORDS[] = {"stimmen", "noten",   "einzelkritik", "ticker",   "liveticker", "audio",
++                                          "video",   "podcast", "fussball2000", "aufstellung", "vorschau", "pressekonferenz",
++                                          "trainer", "fussball 2000", "netzreaktionen", "frauen", "u21", "voting"};
++  const std::string text = " " + plainText + " ";
++  return std::any_of(std::begin(WORDS), std::end(WORDS),
++                     [&](const char* word) { return text.find(" " + std::string(word) + " ") != std::string::npos; });
++}
++
++std::string pathOf(const int32_t matchId) { return std::string(DIRECTORY) + "/" + std::to_string(matchId) + ".json"; }
++}  // namespace
++
++bool MatchReports::isSaved(const int32_t matchId) { return matchId != 0 && Storage.exists(pathOf(matchId).c_str()); }
++
++std::vector<MatchReports::Report> MatchReports::load(const int32_t matchId) {
++  std::vector<Report> result;
++  std::string raw;
++  JsonDocument doc;
++  const std::string path = pathOf(matchId);
++  if (!isSaved(matchId) || !Storage.readFileToString("REP", path, MAX_FILE_BYTES, raw) || deserializeJson(doc, raw)) {
++    return result;
++  }
++  for (const JsonObjectConst item : doc.as<JsonArrayConst>()) {
++    result.push_back({item["s"] | "", item["l"] | "", item["t"] | "", item["x"] | ""});
++  }
++  // The ones about the club first, in whatever order they were found.
++  const auto rank = [](const Report& report) {
++    return report.source == "hessenschau" ? 0 : report.source == "SGE4EVER.de" ? 1 : 2;
++  };
++  std::stable_sort(result.begin(), result.end(), [&](const Report& a, const Report& b) { return rank(a) < rank(b); });
++  return result;
++}
++
++void MatchReports::save() const {
++  JsonDocument doc;
++  for (const auto& report : reports) {
++    const auto item = doc.add<JsonObject>();
++    item["s"] = report.source;
++    item["l"] = report.link;
++    item["t"] = report.title;
++    item["x"] = report.text;
++  }
++  String out;
++  serializeJson(doc, out);
++  Storage.mkdir("/.crosspoint");
++  Storage.mkdir(DIRECTORY);
++  if (!Storage.writeFile(pathOf(wanted.id).c_str(), out)) LOG_ERR("REP", "Cannot save the reports");
++}
++
++bool MatchReports::isWorthSearching(const TeamSchedule::Match& match) {
++  const int64_t now = TeamSchedule::localNow();
++  return match.finished && now != 0 && now - match.start < LISTED_SECONDS;
++}
++
++bool MatchReports::start(const TeamSchedule::Match& match, const std::string& hostName, const std::string& guestName) {
++  if (busy() || match.id == 0) return false;
++  const auto state = wifi.start();
++  lastProblem = state == QuietWifi::State::NoNetwork ? Problem::NoNetwork
++                : state == QuietWifi::State::Failed  ? Problem::NoConnection
++                                                     : Problem::None;
++  if (lastProblem != Problem::None) return false;
++  wanted = match;
++  hostWords = wordsOf(match.hostId(), hostName);
++  guestWords = wordsOf(match.guestId(), guestName);
++  reports = load(match.id);
++  candidates.clear();
++  changed = false;
++  step = Step::Joining;
++  return true;
++}
++
++void MatchReports::stop() {
++  if (busy() && changed) save();
++  wifi.stop();
++  step = Step::Idle;
++  candidates.clear();
++  reports.clear();
++  changed = false;
++}
++
++bool MatchReports::poll() {
++  if (step == Step::Idle) return false;
++  const auto state = wifi.poll();
++  if (state == QuietWifi::State::Joining) return false;
++  if (state != QuietWifi::State::Ready) {
++    lastProblem = Problem::NoConnection;
++    stop();
++    return true;
++  }
++  const bool frankfurt = wanted.hostId() == TeamSchedule::TEAM_ID || wanted.guestId() == TeamSchedule::TEAM_ID;
++  switch (step) {
++    case Step::Joining:
++      step = frankfurt ? Step::Hessenschau : Step::Sportschau;
++      return false;
++    case Step::Hessenschau:
++      readHessenschau();
++      step = Step::ClubNews;
++      return false;
++    case Step::ClubNews:
++      readClubNews();
++      step = Step::Sportschau;
++      return false;
++    case Step::Sportschau:
++      readSportschau();
++      step = frankfurt ? Step::Sky : Step::Pages;
++      return false;
++    case Step::Sky:
++      readSky();
++      step = Step::Pages;
++      return false;
++    default:
++      break;
++  }
++  if (!candidates.empty()) {
++    Report report = std::move(candidates.front());
++    candidates.erase(candidates.begin());
++    auto result = ArticleReader::load(report.link);
++    if (result.outcome == ArticleReader::Outcome::Complete) {
++      report.text = std::move(result.text);
++      reports.push_back(std::move(report));
++      changed = true;
++    }
++    if (!candidates.empty()) return false;
++  }
++  LOG_INF("REP", "%u reports for match %ld", static_cast<unsigned>(reports.size()), static_cast<long>(wanted.id));
++  stop();
++  return true;
++}
++
++void MatchReports::addCandidate(const char* source, const std::string& link, const std::string& title) {
++  const auto same = [&](const Report& entry) { return entry.source == source; };
++  // The first one of a site is its report; what follows are second thoughts.
++  if (std::any_of(reports.begin(), reports.end(), same) || std::any_of(candidates.begin(), candidates.end(), same)) return;
++  if (reports.size() + candidates.size() < MAX_REPORTS) candidates.push_back({source, link, title, ""});
++}
++
++bool MatchReports::mentionsBoth(const std::string& address) const {
++  const std::string text = plain(address);
++  return mentions(text, hostWords) && mentions(text, guestWords);
++}
++
++bool MatchReports::inTime(const int64_t published) const {
++  // From shortly before the end of the match to the next day.
++  return published >= wanted.start + 5 * HOUR / 4 && published <= wanted.start + 30 * HOUR;
++}
++
++void MatchReports::readHessenschau() {
++  const auto& opponent = wanted.hostId() == TeamSchedule::TEAM_ID ? guestWords : hostWords;
++  Report first;
++  int64_t earliest = 0;
++  feed::read(HESSENSCHAU_FEED, [&](feed::Item&& item) {
++    const std::string text = plain(item.title + " " + item.link.substr(std::min(item.link.size(), item.link.rfind('/') + 1)));
++    if (inTime(item.published) && mentions(text, opponent) && !isOtherKind(text) &&
++        (earliest == 0 || item.published < earliest)) {
++      earliest = item.published;
++      first.link = item.link;
++      first.title = item.title;
++    }
++    return true;
++  });
++  if (earliest != 0) addCandidate("hessenschau", first.link, first.title);
++}
++
++// The feed has the whole text.
++void MatchReports::readClubNews() {
++  const auto& opponent = wanted.hostId() == TeamSchedule::TEAM_ID ? guestWords : hostWords;
++  const auto same = [](const Report& entry) { return entry.source == "SGE4EVER.de"; };
++  if (std::any_of(reports.begin(), reports.end(), same)) return;
++  Report first;
++  int64_t earliest = 0;
++  feed::read(CLUB_FEED, [&](feed::Item&& item) {
++    const bool named = plain(item.title).find("spielbericht") != std::string::npos;
++    if (inTime(item.published) && mentions(plain(item.title + " " + item.text), opponent) &&
++        !isOtherKind(plain(item.title)) && item.text.size() >= 1200 &&
++        (earliest == 0 || named || item.published < earliest)) {
++      earliest = named ? 1 : item.published;
++      first = {"SGE4EVER.de", item.link, item.title, std::move(item.text)};
++    }
++    return true;
++  });
++  if (earliest == 0) return;
++  reports.push_back(std::move(first));
++  changed = true;
++}
++
++std::vector<std::string> MatchReports::linksOn(const std::string& page, const char* part) {
++  std::vector<std::string> links;
++  std::string pending;
++  PageRequest request;
++  request.get(page, [&](const char* data, const size_t length) {
++    pending.append(data, length);
++    size_t done = 0;
++    for (size_t at = 0; (at = pending.find("href=\"", at)) != std::string::npos;) {
++      const size_t from = at + 6;
++      const size_t end = pending.find('"', from);
++      if (end == std::string::npos) {
++        done = at;
++        break;
++      }
++      const std::string link = pending.substr(from, end - from);
++      if (link.find(part) != std::string::npos && mentionsBoth(link) &&
++          std::find(links.begin(), links.end(), link) == links.end()) {
++        links.push_back(link);
++      }
++      at = done = end;
++    }
++    pending.erase(0, done);
++    if (pending.size() > 4096) pending.erase(0, pending.size() - 16);
++    return true;
++  });
++  return links;
++}
++
++void MatchReports::readSportschau() {
++  std::vector<const char*> pages;
++  if (wanted.competition == TeamSchedule::Competition::League) {
++    pages = {"/fussball/bundesliga"};
++  } else if (wanted.competition == TeamSchedule::Competition::Cup) {
++    pages = {"/fussball/dfbpokal"};
++  } else {
++    pages = {"/fussball/championsleague", "/fussball/europaleague", "/fussball/europa-conference-league"};
++  }
++  for (const char* page : pages) {
++    for (std::string link : linksOn(std::string(SPORTSCHAU) + page, "spielbericht")) {
++      // "…,spielbericht-bayer-leverkusen-eintracht-frankfurt-106.html": only this part names the match.
++      const size_t from = link.rfind("spielbericht");
++      const std::string names = plain(link.substr(from));
++      if (!mentions(names, hostWords) || !mentions(names, guestWords)) continue;
++      if (link[0] == '/') link = SPORTSCHAU + link;
++      addCandidate("Sportschau", link, "");
++      return;
++    }
++  }
++}
++
++void MatchReports::readSky() {
++  std::string best;
++  long newest = 0;
++  for (const std::string& link : linksOn(std::string(SKY) + "/eintracht-frankfurt", "/spielbericht/")) {
++    // "/fussball/leverkusen-vs-frankfurt/spielbericht/563428": the home team comes first, later matches have higher numbers.
++    const size_t versus = link.find("-vs-");
++    if (versus == std::string::npos) continue;
++    const size_t from = link.rfind('/', versus) + 1;
++    const size_t end = link.find('/', versus);
++    if (!mentions(plain(link.substr(from, versus - from)), hostWords) ||
++        !mentions(plain(link.substr(versus + 4, end - versus - 4)), guestWords)) {
++      continue;
++    }
++    const long number = std::strtol(link.c_str() + link.rfind('/') + 1, nullptr, 10);
++    if (number <= newest) continue;
++    newest = number;
++    best = link[0] == '/' ? SKY + link : link;
++  }
++  if (!best.empty()) addCandidate("Sky Sport", best, "");
++}
+diff --git a/src/network/MatchReports.h b/src/network/MatchReports.h
+new file mode 100644
+index 000000000..b8bb50667
+--- /dev/null
++++ b/src/network/MatchReports.h
+@@ -0,0 +1,62 @@
++#pragma once
++
++#include <cstdint>
++#include <string>
++#include <vector>
++
++#include "NewsFeed.h"
++#include "QuietWifi.h"
++#include "TeamSchedule.h"
++
++// Written reports of a match, collected from sites that are open to read:
++// hessenschau and SGE4EVER.de for Frankfurt, Sportschau and Sky for all. They
++// stay on the SD card, because the sites only list their latest ones.
++class MatchReports {
++ public:
++  struct Report {
++    std::string source;
++    std::string link;
++    std::string title;
++    std::string text;  // As in feed::Item
++  };
++  enum class Problem : uint8_t { None, NoNetwork, NoConnection };
++
++  static bool isSaved(int32_t matchId);
++  // Reads the saved reports; empty without any.
++  static std::vector<Report> load(int32_t matchId);
++  // Sites list their reports for some weeks. Searched again while it is fresh.
++  static bool isWorthSearching(const TeamSchedule::Match& match);
++
++  // Looks for reports that are not saved yet. hostName and guestName are the full names.
++  bool start(const TeamSchedule::Match& match, const std::string& hostName, const std::string& guestName);
++  bool busy() const { return step != Step::Idle; }
++  int32_t matchId() const { return wanted.id; }
++  Problem problem() const { return lastProblem; }
++  // Call from the activity loop; a request blocks for a moment. True when it has ended.
++  bool poll();
++  void stop();
++
++ private:
++  enum class Step : uint8_t { Idle, Joining, Hessenschau, ClubNews, Sportschau, Sky, Pages };
++
++  void addCandidate(const char* source, const std::string& link, const std::string& title);
++  // Addresses on a page that the filter accepts, without repetition.
++  std::vector<std::string> linksOn(const std::string& page, const char* part);
++  bool mentionsBoth(const std::string& address) const;
++  bool inTime(int64_t published) const;
++  void readHessenschau();
++  void readClubNews();
++  void readSportschau();
++  void readSky();
++  void save() const;
++
++  TeamSchedule::Match wanted;
++  std::vector<std::string> hostWords;
++  std::vector<std::string> guestWords;
++  std::vector<Report> reports;
++  std::vector<Report> candidates;  // Still without their text
++  bool changed = false;
++  Step step = Step::Idle;
++  Problem lastProblem = Problem::None;
++  QuietWifi wifi;
++};
+diff --git a/src/network/NewsFeed.cpp b/src/network/NewsFeed.cpp
+index 467a17ba1..eeaff718c 100644
+--- a/src/network/NewsFeed.cpp
++++ b/src/network/NewsFeed.cpp
+@@ -6,11 +6,14 @@
+ 
+ #include <algorithm>
+ 
++#include "ArticleReader.h"
+ #include "FeedReader.h"
+ #include "TeamSchedule.h"
+ 
+ namespace {
+ constexpr char FEED_URL[] = "https://www.sge4ever.de/feed/";
++constexpr char HESSENSCHAU_URL[] = "https://www.hessenschau.de/sport/fussball/eintracht-frankfurt/index.rss";
++constexpr size_t WHOLE_TEXT = 700;  // Excerpts are shorter
+ constexpr size_t MAX_ARTICLES = 40;
+ constexpr int64_t OLD_SECONDS = 30 * 60;
+ constexpr char PATH[] = "/.crosspoint/sge_news.json";
+@@ -58,6 +61,14 @@ bool NewsFeed::isOld() const {
+   return list.empty() || now < loadedAt || now - loadedAt >= OLD_SECONDS;
+ }
+ 
++const char* NewsFeed::sourceOf(const Article& article) {
++  return article.link.find("hessenschau") != std::string::npos ? "hessenschau" : "SGE4EVER.de";
++}
++
++bool NewsFeed::isExcerpt(const Article& article) {
++  return article.link.find("hessenschau") != std::string::npos && article.text.size() < WHOLE_TEXT;
++}
++
+ bool NewsFeed::start(const bool older) {
+   if (active || (older && !canLoadOlder())) return false;
+   const auto state = wifi.start();
+@@ -66,6 +77,8 @@ bool NewsFeed::start(const bool older) {
+                                                      : Problem::None;
+   requestedPage = older ? lastPage + 1 : 1;
+   done = false;
++  listed = false;
++  textQueue.clear();
+   active = lastProblem == Problem::None;
+   return active;
+ }
+@@ -75,6 +88,16 @@ bool NewsFeed::poll() {
+   if (done) return true;
+   const auto state = wifi.poll();
+   if (state == QuietWifi::State::Joining) return false;
++  if (listed) {
++    if (state != QuietWifi::State::Ready) textQueue.clear();
++    if (!textQueue.empty()) {
++      readyLink = textQueue.front();
++      textQueue.erase(textQueue.begin());
++      readyText = ArticleReader::load(readyLink).text;
++    }
++    done = true;
++    return true;
++  }
+   lastProblem = state != QuietWifi::State::Ready ? Problem::NoConnection
+                 : fetch(requestedPage)           ? Problem::None
+                                                  : Problem::NoData;
+@@ -82,9 +105,38 @@ bool NewsFeed::poll() {
+   return true;
+ }
+ 
++void NewsFeed::queueTexts() {
++  for (const auto& article : list) {
++    if (isExcerpt(article)) textQueue.push_back(article.link);
++  }
++}
++
+ void NewsFeed::finishLoading() {
++  if (listed) {
++    for (auto& article : list) {
++      if (article.link == readyLink && readyText.size() > article.text.size()) article.text = std::move(readyText);
++    }
++    readyLink.clear();
++    readyText.clear();
++    done = false;
++    if (textQueue.empty()) {
++      save();
++      stop();
++    }
++    return;
++  }
+   if (lastProblem == Problem::None) {
+     if (requestedPage == 1) {
++      // Texts that were loaded before are not loaded again.
++      for (auto& article : loaded) {
++        for (const auto& old : list) {
++          if (old.link == article.link && old.published == article.published && old.text.size() > article.text.size()) {
++            article.text = old.text;
++          }
++        }
++      }
++      std::stable_sort(loaded.begin(), loaded.end(),
++                       [](const Article& a, const Article& b) { return a.published > b.published; });
+       list.clear();
+       reachedEnd = false;
+     }
+@@ -99,7 +151,16 @@ void NewsFeed::finishLoading() {
+     lastPage = requestedPage;
+     reachedEnd = list.size() == before || list.size() >= MAX_ARTICLES;
+     loadedAt = TeamSchedule::localNow();
+-    if (requestedPage == 1) save();
++    if (requestedPage == 1) {
++      save();
++      queueTexts();
++    }
++  }
++  if (!textQueue.empty()) {
++    listed = true;
++    done = false;
++    loaded.clear();
++    return;
+   }
+   stop();
+ }
+@@ -108,6 +169,8 @@ void NewsFeed::stop() {
+   wifi.stop();
+   active = false;
+   done = false;
++  listed = false;
++  textQueue.clear();
+   loaded.clear();
+   loaded.shrink_to_fit();
+ }
+@@ -116,8 +179,11 @@ bool NewsFeed::fetch(const int page) {
+   loaded.clear();
+   std::string url = FEED_URL;
+   if (page > 1) url += "?paged=" + std::to_string(page);
+-  return feed::read(url, [this](Article&& article) {
++  const auto take = [this](Article&& article) {
+     loaded.push_back(std::move(article));
+     return true;
+-  });
++  };
++  const bool club = feed::read(url, take);
++  const bool other = page == 1 && feed::read(HESSENSCHAU_URL, take);
++  return club || other;
+ }
+diff --git a/src/network/NewsFeed.h b/src/network/NewsFeed.h
+index 9b1197977..28685ff3b 100644
+--- a/src/network/NewsFeed.h
++++ b/src/network/NewsFeed.h
+@@ -7,8 +7,9 @@
+ #include "FeedReader.h"
+ #include "QuietWifi.h"
+ 
+-// Articles of sge4ever.de from the feed the site offers for reading apps. The
+-// newest ones stay on the SD card, to be read without Wi-Fi.
++// News about the club from the feeds of sge4ever.de and hessenschau. The newest
++// ones stay on the SD card, to be read without Wi-Fi. The feed of hessenschau has
++// only excerpts, so its new articles are loaded one after the other.
+ class NewsFeed {
+  public:
+   enum class Problem : uint8_t { None, NoNetwork, NoConnection, NoData };
+@@ -22,17 +23,22 @@ class NewsFeed {
+   bool canLoadOlder() const { return !list.empty() && !reachedEnd; }
+   // Nothing loaded yet, or longer than half an hour ago.
+   bool isOld() const;
++  static const char* sourceOf(const Article& article);
++  // Only an excerpt so far.
++  static bool isExcerpt(const Article& article);
+ 
+   // The newest articles, or the next older ones behind those already listed.
+   bool start(bool older);
+-  // Call from the activity loop. The request blocks for a moment. True when it
+-  // has ended: call finishLoading() while nothing is being painted.
++  // Call from the activity loop. The request blocks for a moment. True when
++  // something is there: call finishLoading() while nothing is being painted. It is
++  // busy() until all texts have followed the list.
+   bool poll();
+   void finishLoading();
+   void stop();
+ 
+  private:
+   bool fetch(int page);
++  void queueTexts();
+   void save() const;
+ 
+   std::vector<Article> list;
+@@ -42,6 +48,10 @@ class NewsFeed {
+   bool reachedEnd = false;
+   bool active = false;
+   bool done = false;
++  bool listed = false;                  // The list is there, texts follow
++  std::vector<std::string> textQueue;   // Links
++  std::string readyLink;
++  std::string readyText;
+   int64_t loadedAt = 0;  // Local seconds
+   Problem lastProblem = Problem::None;
+   QuietWifi wifi;
+diff --git a/src/network/TeamSchedule.cpp b/src/network/TeamSchedule.cpp
+index 88bd25c19..6aad6a09f 100644
+--- a/src/network/TeamSchedule.cpp
++++ b/src/network/TeamSchedule.cpp
+@@ -511,6 +511,20 @@ size_t TeamSchedule::nextIndex() const {
+   return index;
+ }
+ 
++const TeamSchedule::Match* TeamSchedule::lastPlayed() const {
++  const Match* last = nullptr;
++  for (const auto& match : fixtures) {
++    if (match.finished && (!last || match.start > last->start)) last = &match;
++  }
++  return last;
++}
++
++std::string TeamSchedule::clubNameOf(const Match& match, const bool host) const {
++  const int32_t id = host ? match.hostId() : match.guestId();
++  if (id == match.opponentId) return match.opponent;
++  return id == TEAM_ID ? TEAM_NAME : nameOf(id);
++}
++
+ void TeamSchedule::load(const bool withRounds) {
+   for (const char* old : OLD_PATHS) {
+     if (Storage.exists(old)) Storage.remove(old);
+diff --git a/src/network/TeamSchedule.h b/src/network/TeamSchedule.h
+index 8627977cb..43e9c1570 100644
+--- a/src/network/TeamSchedule.h
++++ b/src/network/TeamSchedule.h
+@@ -134,6 +134,9 @@ class TeamSchedule {
+   int rankOf(int32_t teamId) const;
+   // Index of the running or next match; matches().size() after the season.
+   size_t nextIndex() const;
++  // nullptr before the first match of the season.
++  const Match* lastPlayed() const;
++  std::string clubNameOf(const Match& match, bool host) const;
+   static int64_t localNow();
+   Problem problem() const { return lastProblem; }
+   bool busy() const { return stage != Stage::Idle; }
+-- 
+2.43.0
+
